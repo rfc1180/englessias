@@ -30,13 +30,13 @@ var (
 			{"telegram_bot_token", `\b\d{8,10}:[A-Za-z0-9_-]{35}\b`},
 			{"jwt", `\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`},
 			{"bearer_token", `(?i)\bBearer\s+[A-Za-z0-9._-]{16,}\b`},
-			{"private_key_block", `-----BEGIN\s+[A-Z0-9 ]*PRIVATE KEY-----`},
+			{"private_key_block", `(?s)-----BEGIN\s+[A-Z0-9 ]*PRIVATE KEY(?:\s+BLOCK)?-----(?:.*?-----END\s+[A-Z0-9 ]*PRIVATE KEY(?:\s+BLOCK)?-----)?`},
 			{"ssh_public_key", `\b(?:ssh-(?:rsa|ed25519|dss)|ecdsa-sha2-nistp\d+)\s+[A-Za-z0-9+/=]{20,}`},
-			{"password_assignment", `(?i)(?:password|passwd|pwd|secret|token|api[_-]?key|пароль|токен)\s*[:=]\s*\S{4,}`},
+			{"password_assignment", `(?i)(?:password|passwd|pwd|secret|token|api[_-]?key|пароль|токен)["']?\s*[:=]\s*["']?\S{4,}`},
 			{"phone_number", `(?:\+\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]?\d{3}[\s.-]?\d{2}[\s.-]?\d{2}\b|\(\d{3}\)[\s.-]?\d{3}[\s.-]?\d{2,4}(?:[\s.-]?\d{2})?\b|(?:\d{1,3}[\s.-])?\d{3}[\s.-]\d{3}[\s.-]\d{2}[\s.-]\d{2}\b|(?:\d{1,3}[\s.-])?\d{3}[\s.-]\d{3}[\s.-]\d{4}\b)`},
 			{"card_or_long_id", `\b(?:\d{4}[\s-]){3}\d{4}\b|\b\d{16}\b`},
 			{"tax_id_10_12", `(?i)(?:^|[^\p{L}\p{N}_])(?:инн|inn|ssn)\s*[:#]?\s*\d{9,12}\b`},
-			{"url_with_creds", `https?://[^/\s:@]+:[^/\s@]+@`},
+			{"url_with_creds", `[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]*:[^/\s@]+@`},
 		}
 		out := make([]secretRule, len(specs))
 		for i, sp := range specs {

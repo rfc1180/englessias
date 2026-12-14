@@ -784,7 +784,7 @@ func (p *chatParser) processRecord(obj map[string]any) bool {
 }
 
 func scanBoundedLines(r io.Reader, maxBytes, maxLineBytes int, onLine func(string) bool) bool {
-	br := bufio.NewReaderSize(r, 64*1024)
+	br := bufio.NewReaderSize(io.LimitReader(r, int64(maxBytes)+1), 64*1024)
 	for bytesRead := 0; bytesRead < maxBytes; {
 		lineBytes, readErr := br.ReadBytes('\n')
 		if len(lineBytes) == 0 && readErr != nil {

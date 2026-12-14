@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Read [`AGENTS.md`](AGENTS.md) for architecture, invariants, and test commands, [`LINGUISTICS.md`](LINGUISTICS.md) for all 10 linguistic resolution rules, and [`SKILL.md`](SKILL.md) when onboarding a user on their machine.
+Read [`AGENTS.md`](AGENTS.md) for architecture, invariants, and test commands, [`LINGUISTICS.md`](LINGUISTICS.md) for linguistic resolution rules, and [`SKILL.md`](SKILL.md) when onboarding a user on their machine.
 
 Quick checks:
 - Run vet & tests: `go vet ./... && go test -race ./...`

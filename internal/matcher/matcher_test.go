@@ -401,36 +401,10 @@ func Test07_SlangOrthographyAndInlineCorrections(t *testing.T) {
 		}
 	}
 
-	// Inline corrections (multi-word suppression + inflected intended term + EN corrections)
-	hits := m.MatchPrompt("я сказал git, а написало кубер нетис", 5)
-	terms := make([]string, len(hits))
-	for i, h := range hits {
-		terms[i] = h.Entry.Term
-	}
-	if !containsStr(terms, "Git") || containsStr(terms, "Kubernetes") {
-		t.Errorf("expected Git without Kubernetes, got %v", terms)
-	}
-
-	if !containsStr(hitTerms(m, "я имел в виду не документ, а докером на порту"), "Docker") {
-		t.Errorf("expected Docker from inflected correction")
-	}
-
-	corrCases := []struct {
-		text    string
-		wantInc string
-		wantSup string
-	}{
-		{"я сказал git, а написало кит и проверь docker", "git", "кит"},
-		{"не старый док, а докер сервер", "докер сервер", "старый док"},
-		{"не кэш а docker", "docker", "кэш"},
-		{"not redis, I meant postgres", "postgres", "redis"},
-		{"meant docker instead of locker", "docker", "locker"},
-	}
-	for _, tc := range corrCases {
-		inc, sup := lexicon.ExtractExplicitCorrections(tc.text)
-		if len(inc) == 0 || inc[0] != tc.wantInc || len(sup) == 0 || sup[0] != tc.wantSup {
-			t.Errorf("ExtractExplicitCorrections(%q) = (%v, %v), want ([%s], [%s])", tc.text, inc, sup, tc.wantInc, tc.wantSup)
-		}
+	// Negated phrasing must NOT falsely suppress valid lexicon terms
+	negTerms := hitTerms(m, "не трогай git, а проверь докером на порту")
+	if !containsStr(negTerms, "Git") || !containsStr(negTerms, "Docker") {
+		t.Errorf("expected both Git and Docker without false suppression, got %v", negTerms)
 	}
 }
 
@@ -759,7 +733,7 @@ func Test11_RuDerivationalAdjDiminutivesMixedScriptSpokenAcronymsAndExplain(t *t
 		t.Errorf("Windows path stripping failed: %q", stripped)
 	}
 
-	// 6. MatchPromptExplain traces (accepted + not_when + missing_when + suppressed_correction)
+	// 6. MatchPromptExplain traces (accepted + not_when + missing_when)
 	hits, traces := m.MatchPromptExplain("подними докером и посмотри пи ар и реклама", 5)
 	if len(hits) == 0 || hits[0].Entry.Term != "Docker" {
 		t.Fatalf("explain hits unexpected: %+v", hits)
@@ -785,16 +759,6 @@ func Test11_RuDerivationalAdjDiminutivesMixedScriptSpokenAcronymsAndExplain(t *t
 	}
 	if !sawMissing {
 		t.Errorf("expected missing_when rejection trace for 'док', got %+v", missTraces)
-	}
-	_, corrTraces := m.MatchPromptExplain("не гит, а докер", 5)
-	sawSuppressed := false
-	for _, tr := range corrTraces {
-		if !tr.Accepted && tr.Term == "Git" && tr.Reason == "suppressed_correction" {
-			sawSuppressed = true
-		}
-	}
-	if !sawSuppressed {
-		t.Errorf("expected suppressed_correction rejection trace for 'гит', got %+v", corrTraces)
 	}
 }
 

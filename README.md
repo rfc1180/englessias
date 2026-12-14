@@ -25,7 +25,7 @@ Native English users have one language for everything — prompts, apps, models,
 
 Your AI agent will almost always figure it out eventually — but the cost hides inside the turn: extra disk searches, 2–3× more steps, and 20–40 seconds lost on almost every sixth prompt.
 
-**`englessias`** quietly slips a tiny pre-prompt cheat sheet to the agent in **`<2 ms` lookup (`~12 ms` cold CLI)** before the model starts: which term you meant, what it maps to, and where to look (a local file, project path, or URL via `--ref`). It **never rewrites your prompt**, adds ~30–60 tokens only when needed, and stays completely silent (`0` tokens) on clean prompts. Single static zero-dependency Go binary — no Python runtime, no API keys, no background daemon. See [`LINGUISTICS.md`](LINGUISTICS.md) for all 10 linguistic mechanics.
+**`englessias`** quietly slips a tiny pre-prompt cheat sheet to the agent in **`<3 ms` lookup (`~12–20 ms` cold CLI with cached index, even on 500+ terms)** before the model starts: which term you meant, what it maps to, and where to look (a local file, project path, or URL via `--ref`). It **never rewrites your prompt**, adds ~30–60 tokens only when needed, and stays completely silent (`0` tokens) on clean prompts. Single static zero-dependency Go binary — no Python runtime, no API keys, no background daemon. See [`LINGUISTICS.md`](LINGUISTICS.md) for full linguistic details.
 
 ---
 
@@ -38,7 +38,7 @@ Your AI agent will almost always figure it out eventually — but the cost hides
 | `Spoken ли` *(voice dictation split of `Spokenly`)* | **23 searches, ~7 minutes** wasted hunting the repo | Resolves `Spokenly` in `<2 ms` |
 | `посмотри пше статус` *(typed `git` on wrong layout)* | Trips over `пше` or asks what you meant | Adds `Git` (`пше` → `git`) |
 | `почисти кэш в редисе` vs `нужен кэш наличкой` *(context homonym)* | Fires `Cache` on everyday cash or misses `редисе` | Adds `Cache` + `Redis` for dev; silent (**0 tok**) on cash |
-| `not redis, I meant postgres` *(inline correction)* / clean prompt | Keeps stale context or checks both tools | Suppresses `Redis`, adds `PostgreSQL` (**0 tok** on clean prompts) |
+| Clean everyday prompt (no project terms) | — | Completely silent (**0 tok**) |
 
 > *Rows 4–6 work out of the box with `englessias init --with-demo` (built-in EN + RU starter pack). Rows 1–3 are real cases from 5 months of logs (also: `Gemini` vs `гемини` jumped disk search from **37% → 56%**). Add your own tools, internal projects, and file pointers in one command: `englessias remember DeepSeek --aliases "дипсик,дипсика,дипсику" --ref "docs/deepseek.md" "DeepSeek API gateway"`. Works for any language via `remember` / `import` (see [`LINGUISTICS.md`](LINGUISTICS.md)).*
 
@@ -103,17 +103,16 @@ Run `englessias audit --all-turns --html` on your own history to measure your ow
 
 ## Why literal dictionaries fail — and what `englessias` actually catches
 
-Built-in dictation replacements look for exact matches and break on the very first inflection, typo, or speech split (hence the **0.6%** hit rate). Offline in `<2 ms`, `englessias` handles all 10 layers at once:
+Built-in dictation replacements look for exact matches and break on the very first inflection, typo, or speech split (hence the **0.6%** hit rate). Offline in `<3 ms` lookup, `englessias` covers 7 linguistic friction layers plus `--ref` pointers and secret protection:
 
-| Friction layer | How you actually type or dictate | What `englessias` does |
+| Layer / capability | How you actually type or dictate | What `englessias` does |
 | --- | --- | --- |
 | **Inflections, verbs & slang** | `гитом`, `докером`, `задеплоил`, `гитхабовских`, `репа`, `прод`, `локалка` | Strips endings strictly from the end without breaking everyday words |
-| **Mixed-script & translit** | `PRы` / `пиары`, `PRов` / `пиаров`, `JSом` / `джиэсом`, `кэш ↔ Cache`, `хром ↔ Chrome` | Links Latin and native scripts phonetically (`cloud` ≠ `Claude`) |
+| **Mixed-script & translit** | `PRы` / `PRов`, `JSом` / `джиэсом`, `кэш ↔ Cache`, `хром ↔ Chrome` | Links Latin and native scripts phonetically (`cloud` ≠ `Claude`) |
 | **Voice dictation splits & glues** | `Spoken ли`, `пост гре`, `вдокер` | Rejoins split terms and detaches glued prepositions |
 | **Spoken English acronyms** | `эс кью эль`, `си эл ай`, `эс эс эйч` | Rebuilds `SQL`, `CLI`, `SSH` straight from voice transcripts |
 | **Wrong keyboard layout (incl. punctuation)** | `пше`, `л8ы`, `{hjv` | Maps layout before tokenization (`git`, `k8s`, `хром`) |
-| **Context-aware homonyms** | `кэш в редисе` vs `кэш наличкой`; `пиары` in Git vs PR/marketing | Fires only in matching context; stays silent (`0` tok) on everyday speech |
-| **Inline user corrections** | `я сказал git, а написало кит`, `not redis, I meant postgres` | Suppresses the wrong term and keeps what you meant |
+| **Context-aware homonyms** | `кэш в редисе` vs `кэш наличкой`; `PR` in Git vs PR/marketing | Fires only in matching context; stays silent (`0` tok) on everyday speech |
 | **Typos & spelling variants** | `кубернетси`, `докр`, `веб-хук` / `веб хук` / `вебхук`, `ё`/`е` | Catches 1–2 typos and any hyphen/space variant while shielding common verbs |
 | **Where to look (`--ref`)** | Any project or internal term (`--ref docs/deepseek.md`) | Attaches the file path, folder, or URL so the agent jumps straight there |
 | **Secret protection & opt-out** | API keys, tokens, passwords, emails, phones, `"don't remember"` | Drops secrets before saving; disables the lexicon for the turn on command |
@@ -201,7 +200,7 @@ englessias export --format tsv --out lexicon.tsv                  # lossless bac
 | **Do nothing** | No | No — main agent burns tool calls guessing | High (wasted search turns) | 10–60 s per miss |
 | **Full prompt translator** | Yes (loses nuance & tone) | Partially (misses personal terms & layouts) | High (full prompt round-trip) | 500–2,000 ms |
 | **Cloud memory (RAG / mem0)** | No | No (semantic recall, not morphology or layout) | Medium–High (200–1,000+ tok) | 200–800 ms |
-| **`englessias`** | **No** (advisory hint only) | **Yes** (10 linguistic classes, offline) | **~30–60 tok** when needed (`0` otherwise) | **`<2 ms` lookup / `~12 ms` CLI** |
+| **`englessias`** | **No** (advisory hint only) | **Yes** (offline, cached binary index) | **~30–60 tok** when needed (`0` otherwise) | **`<3 ms` lookup / `~12–20 ms` CLI** |
 
 ---
 
@@ -209,7 +208,7 @@ englessias export --format tsv --out lexicon.tsv                  # lossless bac
 <summary><strong>Advanced options — not needed to start</strong></summary>
 
 - **Bulk `import` (files or stdin):** `englessias import lexicon.tsv` (accepts JSON, CSV, TSV, or Markdown tables) or `englessias import - < glossary.md` (UTF-8 from stdin).
-- **Match trace debugger (`--explain`):** `englessias resolve "<prompt>" --explain --no-metrics` (or `--json --explain`) prints exact accepted forms, confidence, and why blocked candidates were rejected (`not_when:<kw>`, `missing_when`, `suppressed_correction`).
+- **Match trace debugger (`--explain`):** `englessias resolve "<prompt>" --explain --no-metrics` (or `--json --explain`) prints exact accepted forms, confidence, and why blocked candidates were rejected (`not_when:<kw>`, `missing_when`).
 - **Standalone local HTML report & redacted Markdown:** `englessias audit --all-turns --html` writes a self-contained offline HTML report (`0600` permissions; add `--redact` before sharing); `englessias audit --markdown --redact` prints a shareable Markdown report with hashed session IDs and zero prompt previews.
 - **Environment diagnostics (`doctor`):** `englessias doctor` (or `--json`) verifies runtime, config/lexicon integrity, `history_sources` glob match counts, and `zstd` availability.
 - **Inline memory (opt-in only):** `allow_inline_memory` defaults to `false`. When enabled, start-of-line commands (`remember: X -> Y`, `запомни: X — Y`, `forget term X`) update your lexicon; include `"don't remember"` / `"no lexicon"` / `"не запоминай"` in any prompt to bypass completely.

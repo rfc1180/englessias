@@ -24,7 +24,7 @@ const (
 type MatchHit struct {
 	Entry        lexicon.TermEntry
 	MatchedToken string
-	MatchType    string // exact | phrase | stem | translit | layout | typo | dictation_glue | dictation_split | correction
+	MatchType    string // exact | phrase | stem | translit | layout | typo | dictation_glue | dictation_split
 	Confidence   float64
 	Soft         bool
 }
@@ -38,7 +38,7 @@ type MatchTrace struct {
 	MatchType   string  `json:"match_type,omitempty"`
 	Confidence  float64 `json:"confidence,omitempty"`
 	Soft        bool    `json:"soft,omitempty"`
-	Reason      string  `json:"reason,omitempty"` // not_when:<kw> | missing_when | suppressed_correction
+	Reason      string  `json:"reason,omitempty"` // not_when:<kw> | missing_when
 }
 
 type formEntry struct {
@@ -70,6 +70,7 @@ type skelKey struct {
 type Matcher struct {
 	hasEntries        bool
 	languages         []string
+	entries           []lexicon.TermEntry
 	exactSingle       map[string][]lexicon.TermEntry
 	stemIndex         map[string][]formEntry
 	shortRuStemIndex  map[string][]formEntry
@@ -78,7 +79,7 @@ type Matcher struct {
 	joinedPhrase      map[string][]formEntry
 	phonetic          map[string][]phoneticEntry
 	allSingleForms    []singleFormInfo
-	formEntriesMap    map[string]map[string]bool
+	ambiguousForms    map[string]bool
 	entryHasAmbiguous map[string]bool
 	maxFormLen        int
 	phraseFirstWords  map[string]bool
@@ -130,19 +131,20 @@ func New(entries []lexicon.TermEntry, languages []string) *Matcher {
 	n := len(entries)
 	hasRu := slices.Contains(languages, "ru")
 	m := &Matcher{
-		hasEntries: n > 0, languages: languages,
+		hasEntries: n > 0, languages: languages, entries: entries,
 		exactSingle: make(map[string][]lexicon.TermEntry, n*3), stemIndex: make(map[string][]formEntry),
 		shortRuStemIndex: make(map[string][]formEntry),
 		exactPhrase:      make(map[string][]lexicon.TermEntry), stemmedPhrase: make(map[string][]formEntry),
 		joinedPhrase: make(map[string][]formEntry), phonetic: make(map[string][]phoneticEntry, n*3),
-		formEntriesMap: make(map[string]map[string]bool, n*3), entryHasAmbiguous: make(map[string]bool, n),
+		ambiguousForms: make(map[string]bool), entryHasAmbiguous: make(map[string]bool, n),
 		phraseFirstWords: make(map[string]bool),
 	}
+	formEntriesMap := make(map[string]map[string]bool, n*3)
 	addForm := func(form, ekey string) {
-		if m.formEntriesMap[form] == nil {
-			m.formEntriesMap[form] = make(map[string]bool, 2)
+		if formEntriesMap[form] == nil {
+			formEntriesMap[form] = make(map[string]bool, 2)
 		}
-		m.formEntriesMap[form][ekey] = true
+		formEntriesMap[form][ekey] = true
 		m.maxFormLen = max(m.maxFormLen, utf8.RuneCountInString(form))
 	}
 	addFirst := func(ph string) {
@@ -207,7 +209,10 @@ func New(entries []lexicon.TermEntry, languages []string) *Matcher {
 			}
 		}
 	}
-	for form, owners := range m.formEntriesMap {
+	for form, owners := range formEntriesMap {
+		if len(owners) > 1 {
+			m.ambiguousForms[form] = true
+		}
 		if utf8.RuneCountInString(form) <= 3 || len(owners) > 1 {
 			for ekey := range owners {
 				m.entryHasAmbiguous[ekey] = true
@@ -313,15 +318,15 @@ func containsPhraseWithBoundary(haystack, phrase string) bool {
 }
 
 type matchCtx struct {
-	m                    *Matcher
-	normText             string
-	suppressed, ctxWords map[string]bool
-	ctxSkels             map[skelKey]bool
-	skelsReady, explain  bool
-	hits                 map[string]MatchHit
-	hitForms             map[string]string
-	rejected             []MatchTrace
-	rejSeen              map[string]bool
+	m                   *Matcher
+	normText            string
+	ctxWords            map[string]bool
+	ctxSkels            map[skelKey]bool
+	skelsReady, explain bool
+	hits                map[string]MatchHit
+	hitForms            map[string]string
+	rejected            []MatchTrace
+	rejSeen             map[string]bool
 }
 
 func (c *matchCtx) getContextSkels() map[skelKey]bool {
@@ -411,14 +416,6 @@ func (c *matchCtx) recordRejected(hit MatchHit, matchedForm, reason string) {
 }
 
 func (c *matchCtx) canAccept(hit MatchHit, matchedForm string) bool {
-	if hit.MatchType != "correction" {
-		mtNorm := linguistics.NormalizeText(hit.MatchedToken)
-		parts := splitWords(mtNorm)
-		if c.suppressed[mtNorm] || (len(parts) > 0 && !slices.ContainsFunc(parts, func(p string) bool { return !c.suppressed[p] })) {
-			c.recordRejected(hit, matchedForm, "suppressed_correction")
-			return false
-		}
-	}
 	effForm := cmp.Or(matchedForm, hit.MatchedToken)
 	if ok, reason := c.passesContextReason(hit.Entry, effForm, hit.MatchedToken, hit.MatchType); !ok {
 		c.recordRejected(hit, effForm, reason)
@@ -710,18 +707,6 @@ func (m *Matcher) matchPrompt(text string, maxHits int, explain bool) ([]MatchHi
 	}
 	normText := linguistics.NormalizeText(cleaned)
 
-	// Class 9: explicit inline user corrections
-	intendedTerms, suppressedTerms := lexicon.ExtractExplicitCorrections(normText)
-	suppressed := make(map[string]bool, len(suppressedTerms)*4)
-	for _, s := range suppressedTerms {
-		if sn := strings.TrimSpace(linguistics.NormalizeText(s)); sn != "" {
-			suppressed[sn] = true
-			for _, sub := range splitWords(sn) {
-				addWithStems(suppressed, sub, m.languages, nil)
-			}
-		}
-	}
-
 	rawTokens := linguistics.Tokenize(normText)
 	var tokens, flatWords []string
 	tokSeen := make(map[string]bool, len(rawTokens))
@@ -741,36 +726,15 @@ func (m *Matcher) matchPrompt(text string, maxHits int, explain bool) ([]MatchHi
 
 	ctxWords := make(map[string]bool, len(tokens)*2)
 	for _, t := range tokens {
-		addWithStems(ctxWords, t, m.languages, suppressed)
+		addWithStems(ctxWords, t, m.languages, nil)
 	}
 
-	mc := &matchCtx{m: m, normText: normText, suppressed: suppressed, ctxWords: ctxWords, hits: make(map[string]MatchHit), explain: explain}
+	mc := &matchCtx{m: m, normText: normText, ctxWords: ctxWords, hits: make(map[string]MatchHit), explain: explain}
 	if explain {
 		mc.hitForms, mc.rejSeen = make(map[string]string), make(map[string]bool)
 	}
 
-	// 0. Explicit intended corrections
-	for _, good := range intendedTerms {
-		gNorm := strings.TrimSpace(linguistics.NormalizeText(good))
-		if gNorm == "" {
-			continue
-		}
-		ok := mc.tryEntries(m.exactSingle[gNorm], gNorm, "correction", 1.0, gNorm)
-		ok = mc.tryEntries(m.exactPhrase[gNorm], gNorm, "correction", 1.0, gNorm) || ok
-		ok = mc.tryForms(m.joinedPhrase[strings.ReplaceAll(gNorm, " ", "")], gNorm, "correction", 1.0) || ok
-		if !ok {
-			ok = mc.tryStems(gNorm, gNorm, "correction", 0.99, 0.99, 0, false, false, false, false)
-		}
-		if !ok {
-			if sk := linguistics.PhoneticSkeleton(gNorm); len(sk) >= 3 {
-				for _, pe := range m.phonetic[sk] {
-					mc.consider(MatchHit{pe.entry, gNorm, "correction", 0.98, false}, pe.origForm)
-				}
-			}
-		}
-	}
-
-	// 0b. Pre-tokenization whitespace layout pass for punctuation keys (,'r, {hjv, :bhf, dt,.)
+	// 0. Pre-tokenization whitespace layout pass for punctuation keys (,'r, {hjv, :bhf, dt,.)
 	wsSeen := make(map[string]bool)
 	for _, wsTok := range strings.Fields(normText) {
 		if wsSeen[wsTok] || len(wsSeen) >= maxFlatWords || !strings.ContainsAny(wsTok, ",.;:'\"{}[]<>`~") {
@@ -778,7 +742,7 @@ func (m *Matcher) matchPrompt(text string, maxHits int, explain bool) ([]MatchHi
 		}
 		wsSeen[wsTok] = true
 		for _, cand := range layoutPunctCandidates(wsTok) {
-			if utf8.RuneCountInString(cand) >= 3 && !suppressed[cand] && m.exactSingle[cand] == nil &&
+			if utf8.RuneCountInString(cand) >= 3 && m.exactSingle[cand] == nil &&
 				m.joinedPhrase[cand] == nil && !linguistics.IsCommonWord(cand, m.languages) && mc.tryLayout(cand, false) {
 				break
 			}
@@ -788,7 +752,7 @@ func (m *Matcher) matchPrompt(text string, maxHits int, explain bool) ([]MatchHi
 	// 1. Multi-word phrases (exact & inflected) + spoken acronyms + STT split bigrams/trigrams
 	joinedSpace := strings.Join(flatWords, " ")
 	for phrase, entries := range m.exactPhrase {
-		if !suppressed[phrase] && containsPhraseWithBoundary(joinedSpace, phrase) {
+		if containsPhraseWithBoundary(joinedSpace, phrase) {
 			mc.tryEntries(entries, phrase, "phrase", 0.99, phrase)
 		}
 	}
@@ -804,7 +768,7 @@ func (m *Matcher) matchPrompt(text string, maxHits int, explain bool) ([]MatchHi
 				continue
 			}
 			src := strings.Join(chunk, " ")
-			if !suppressed[src] && !anyInSet(chunk, suppressed) && mc.tryKey(acr, src, "dictation_split", 0.94, 0.94) {
+			if mc.tryKey(acr, src, "dictation_split", 0.94, 0.94) {
 				for k := i; k < i+n; k++ {
 					spokenUsed[k] = true
 				}
@@ -816,7 +780,7 @@ func (m *Matcher) matchPrompt(text string, maxHits int, explain bool) ([]MatchHi
 		for i := 0; i <= len(flatWords)-n; i++ {
 			chunk := flatWords[i : i+n]
 			src := strings.Join(chunk, " ")
-			if suppressed[src] || anyInSet(chunk, suppressed) || !slices.ContainsFunc(chunk, func(w string) bool { return !linguistics.IsCommonWord(w, m.languages) }) {
+			if !slices.ContainsFunc(chunk, func(w string) bool { return !linguistics.IsCommonWord(w, m.languages) }) {
 				continue
 			}
 			if len(m.phraseFirstWords) > 0 && anyInSet(wordWithStems(chunk[0], m.languages), m.phraseFirstWords) {
@@ -851,12 +815,6 @@ func (m *Matcher) matchPrompt(text string, maxHits int, explain bool) ([]MatchHi
 	for _, tok := range tokens {
 		tokRL := utf8.RuneCountInString(tok)
 		if tokRL < 2 {
-			continue
-		}
-		if suppressed[tok] {
-			if explain {
-				mc.tryKey(tok, tok, "exact", 0.98, 0.96)
-			}
 			continue
 		}
 		if mc.tryEntries(m.exactSingle[tok], tok, "exact", 0.98, tok) || mc.tryForms(m.joinedPhrase[tok], tok, "exact", 0.96) {
@@ -954,7 +912,7 @@ func layoutPunctCandidates(wsTok string) []string {
 
 func (m *Matcher) formIsAmbiguous(f string) bool {
 	rl := utf8.RuneCountInString(f)
-	return f == "" || len(m.formEntriesMap[f]) > 1 || !(rl >= 4 || (rl == 3 && linguistics.IsASCII(f) && linguistics.HasLatin(f)))
+	return f == "" || m.ambiguousForms[f] || !(rl >= 4 || (rl == 3 && linguistics.IsASCII(f) && linguistics.HasLatin(f)))
 }
 
 // FormatHintsWithEmitted formats compact advisory hints respecting maxChars (in runes).

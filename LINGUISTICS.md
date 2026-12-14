@@ -1,6 +1,6 @@
 # Linguistic Specification (`LINGUISTICS.md`)
 
-Why mixed-language (native + English) and voice-dictated prompts break AI coding agents — and how `englessias` handles all **10 linguistic classes** deterministically in pure Go, without hallucinating or hijacking everyday words.
+Why mixed-language (native + English) and voice-dictated prompts break AI coding agents — and how `englessias` handles **8 linguistic mechanics + privacy controls** deterministically in pure Go, without hallucinating or hijacking everyday words.
 
 This document is written for both **humans** and **AI agents** so an agent can explain any match (`englessias resolve "..." --explain --no-metrics`), tune homonym rules, or add a new language pack cleanly.
 
@@ -13,11 +13,9 @@ All examples below work out of the box with `englessias init --with-demo` (built
 | Input prompt | Mechanic | Offline result (~1–5 ms, 0 API calls) |
 | --- | --- | --- |
 | `check post gres in kuber netes` | Voice dictation split | Adds `Kubernetes` + `PostgreSQL` |
-| `not redis, I meant postgres` | Inline correction | Suppresses `Redis`, adds `PostgreSQL` |
 | `посмотри пше статус` | Wrong keyboard layout (`пше` → `git`) | Adds `Git` |
 | `подними контейнер в докере и проверь пост гре` | Inflection + dictation split | Adds `PostgreSQL` + `Docker` |
 | `почисти кэш в редисе` vs `нужен кэш наличкой` | Context-aware homonym | Adds `Cache` + `Redis` for dev; stays silent (**0 tokens**) on everyday cash |
-| `не редис, а постгрес` | Inline correction (RU) | Suppresses `Redis`, adds `PostgreSQL` |
 | `write a short release checklist` | Clean prompt | Stays silent (**0 tokens**) |
 
 Add custom terms for any language (Spanish, German, Japanese, workspace slang) via `englessias remember` or `englessias import -`, or plug in a new `LanguagePack` (see below).
@@ -37,7 +35,7 @@ As a result, a single short tool name (`git`, `api`, `k8s`, `pg`, `pr`) explodes
 
 ---
 
-## The 10 Linguistic Classes Handled by `englessias`
+## Linguistic Mechanics & Privacy Controls Handled by `englessias`
 
 > Concrete examples below use the built-in Russian + English language packs; the same matching pipeline and pluggable `LanguagePack` interface work for any native language + English (ES, DE, JA, UK, PL, etc.).
 
@@ -66,7 +64,7 @@ As a result, a single short tool name (`git`, `api`, `k8s`, `pg`, `pr`) explodes
   - `редис` + (`кэш`, `ключ`, `очередь`, `сервер`) → **Redis** (suppressed near `салат`, `овощ`)
   - `кэш` → **Cache** (suppressed near `деньги`, `нал`, `оплата`)
   - `хед` + (`гит`, `коммит`, `http`) → **Head**; `тайп` + (`типизация`, `typescript`, `схема`) → **Type**
-- **Rule:** Ambiguous terms define `when` and/or `not_when` guards matched by **exact stemmed-token intersection** and cross-script phonetic context lookup, plus word boundaries for multi-word phrases. Unambiguous aliases (`docker`, `докер`, `pull request`, Latin `mcp`) bypass entry-level `when` while still respecting `not_when`. Use `--explain` to inspect exact acceptance and rejection reasons (`not_when:<kw>`, `missing_when`, `suppressed_correction`).
+- **Rule:** Ambiguous terms define `when` and/or `not_when` guards matched by **exact stemmed-token intersection** and cross-script phonetic context lookup, plus word boundaries for multi-word phrases. Unambiguous aliases (`docker`, `докер`, `pull request`, Latin `mcp`) bypass entry-level `when` while still respecting `not_when`. Use `--explain` to inspect exact acceptance and rejection reasons (`not_when:<kw>`, `missing_when`).
 - **Implementation:** `internal/matcher/matcher.go` (`matchCtx.passesContextReason`, `matchCtx.kwInContext`).
 
 ### 4. Voice Dictation Glues, Splits & Spoken English Acronyms
@@ -90,16 +88,7 @@ As a result, a single short tool name (`git`, `api`, `k8s`, `pg`, `pr`) explodes
 ### 8. Orthographic, Unicode NFC & Punctuation Normalization
 - **Rule:** Input is NFC-normalized (fixing macOS NFD decomposed `й` / `ё`), `ё` is folded to `е`, European diacritics are folded safely, and hyphenated/underscored/space-separated/concatenated forms (`веб-хук`, `веб_хук`, `веб хук`, `вебхук`) map identically.
 
-### 9. Explicit Inline User Corrections
-- **Examples:**
-  - `"not redis, I meant postgres"`
-  - `"я сказал git, а написало кит"`
-  - `"вместо Docker написало док"`
-  - `"не документ, а докером"`
-- **Rule:** Suppressed phrases expand to all sub-tokens and stems (`"кубер нетис"` suppresses `"кубер"` and `"нетис"`), while intended terms match via exact, stem, and phonetic lookup.
-- **Implementation:** `internal/lexicon/lexicon.go` (`ExtractExplicitCorrections`).
-
-### 10. Opt-In Conversational Memory & Privacy Opt-Out
+### 9. Opt-In Conversational Memory & Privacy Opt-Out
 - **Opt-in memory (`allow_inline_memory: false` by default):** when explicitly enabled in `config.json`, only strict start-of-line commands (`запомни: X — Y`, `добавь в словарь: X -> Y`, `remember: X = Y`, `под X я имею в виду Y`, `убери из словаря X`, `forget term X`) mutate `lexicon.json`, and newly added terms are never echoed back in the same turn.
 - **Opt-out:** `"не запоминай"`, `"не сохраняй"`, `"don't remember"`, `"no lexicon"` disables lexicon hints and memory for that turn.
 - **Privacy guard:** prompts or lexicon fields containing emails, API keys, JWTs, SSH/private keys, passwords, formatted phone numbers, card numbers, or tax IDs are rejected by `internal/privacy/privacy.go`.

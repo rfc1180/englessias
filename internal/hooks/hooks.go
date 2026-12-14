@@ -101,13 +101,16 @@ func ResolvePromptExplain(prompt, sessionID string, invocationNum int, base stri
 		}
 	}
 
-	entries, _ := lexicon.Load(root, false)
 	maxHints, maxChars := max(1, cfg.MaxHintsPerPrompt), cfg.MaxHintChars
 	if maxChars < 80 {
 		maxChars = 650
 	}
 	seenKeys := loadSessionSeenKeys(root, sessionID)
-	m := matcher.New(entries, cfg.Languages)
+	lexPath := lexicon.Path(root)
+	cachePath := filepath.Join(config.ResolveBase(root), "matcher.cache")
+	m := matcher.LoadOrBuild(lexPath, cachePath, cfg.Languages, func() ([]lexicon.TermEntry, error) {
+		return lexicon.Load(root, false)
+	})
 	var rawHits []matcher.MatchHit
 	var traces []matcher.MatchTrace
 	if explain {
@@ -541,7 +544,7 @@ func FormatHookResponse(fmtMode, additionalContext, hookEventName string) map[st
 // RunHookStdio executes as a fail-open pre-prompt hook reading JSON from r and writing JSON to w.
 func RunHookStdio(fmtMode string, r io.Reader, w io.Writer, base string) int {
 	var payload map[string]any
-	if rawBytes, err := io.ReadAll(r); err == nil {
+	if rawBytes, err := io.ReadAll(io.LimitReader(r, 4<<20)); err == nil {
 		if rawStr := strings.TrimSpace(strings.ToValidUTF8(string(rawBytes), "\uFFFD")); rawStr != "" {
 			dec := json.NewDecoder(strings.NewReader(rawStr))
 			dec.UseNumber()

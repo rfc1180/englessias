@@ -153,10 +153,20 @@ type lexiconFile struct {
 // Path returns the path to lexicon.json inside base (or $ENGLESSIAS_HOME / ~/.englessias).
 func Path(base string) string { return filepath.Join(config.ResolveBase(base), "lexicon.json") }
 
+func cleanOneLine(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)
+	return strings.TrimSpace(s)
+}
+
 func cleanSlice(in []string, lower bool) []string {
 	out, seen := make([]string, 0, len(in)), make(map[string]bool, len(in))
 	for _, s := range in {
-		if s = strings.TrimSpace(s); s == "" {
+		if s = cleanOneLine(s); s == "" {
 			continue
 		}
 		if lower {
@@ -170,10 +180,10 @@ func cleanSlice(in []string, lower bool) []string {
 }
 
 func sanitizeEntry(e TermEntry) TermEntry {
-	e.Term, e.Meaning = strings.TrimSpace(e.Term), strings.TrimSpace(e.Meaning)
+	e.Term, e.Meaning = cleanOneLine(e.Term), cleanOneLine(e.Meaning)
 	e.Aliases, e.When, e.NotWhen = cleanSlice(e.Aliases, false), cleanSlice(e.When, true), cleanSlice(e.NotWhen, true)
 	e.Ref = cleanRef(e.Ref)
-	e.Lang, e.Notes, e.Source = strings.TrimSpace(e.Lang), strings.TrimSpace(e.Notes), strings.TrimSpace(e.Source)
+	e.Lang, e.Notes, e.Source = cleanOneLine(e.Lang), cleanOneLine(e.Notes), cleanOneLine(e.Source)
 	return e
 }
 
@@ -241,7 +251,7 @@ func upsertInMemory(entries *[]TermEntry, item TermEntry) (TermEntry, error) {
 	if item.Term == "" || item.Meaning == "" {
 		return TermEntry{}, errors.New("term and meaning must be non-empty")
 	}
-	for _, list := range [][]string{{item.Term, item.Meaning}, item.Aliases, item.When, item.NotWhen} {
+	for _, list := range [][]string{{item.Term, item.Meaning, item.Notes, item.Lang, item.Source}, item.Aliases, item.When, item.NotWhen} {
 		for _, v := range list {
 			if privacy.ContainsSensitiveData(v) {
 				return TermEntry{}, errors.New("refusing to store sensitive data in lexicon")
@@ -655,9 +665,9 @@ func ImportText(text, ext, base, source string) (int, error) {
 	return ImportTSVText(text, base, source)
 }
 
-// ImportReader reads UTF-8 lexicon data from r (e.g. stdin) and imports it into lexicon.json.
+// ImportReader reads UTF-8 lexicon data from r (e.g. stdin, capped at 16 MB) and imports it into lexicon.json.
 func ImportReader(r io.Reader, ext, base, source string) (int, error) {
-	raw, err := io.ReadAll(r)
+	raw, err := io.ReadAll(io.LimitReader(r, 16<<20))
 	if err != nil {
 		return 0, err
 	}
@@ -771,41 +781,28 @@ func Export(format, outputPath, base string) (string, error) {
 	default:
 		return "", fmt.Errorf("unsupported export format: %s. Use json, tsv, vocab-txt, or rules-md", format)
 	}
-	if strings.TrimSpace(outputPath) != "" {
-		if err := os.MkdirAll(filepath.Dir(outputPath), 0o755); err != nil {
-			return "", err
-		}
-		if err := os.WriteFile(outputPath, []byte(content), 0o644); err != nil {
+	if outPath := config.ExpandHome(strings.TrimSpace(outputPath)); outPath != "" {
+		if err := config.AtomicWriteFile(outPath, []byte(content), 0o600); err != nil {
 			return "", err
 		}
 	}
 	return content, nil
 }
 
-// ---- Opt-in chat memory commands & inline corrections (lazy-compiled RE2) ----
+// ---- Opt-in chat memory commands (lazy-compiled RE2) ----
 
 const trimEdgeChars = " .,;:!?\"'«»"
 
 type cmdRegexSet struct {
-	forget, remColon, remMean                            *regexp.Regexp
-	corrSaid, corrInst, corrNotRU, corrNotEN, corrEnInst *regexp.Regexp
+	forget, remColon, remMean *regexp.Regexp
 }
 
 var (
-	clauseStopRU = linguistics.WordSet("и но а или что чтобы потому потом где как в на с к по для у из от до про через")
-	clauseStopEN = linguistics.WordSet("and but or then that which in on at to for with from of by as is are was")
-	getCmdRe     = sync.OnceValue(func() cmdRegexSet {
-		twoTok := `[\p{L}\p{N}_-]{2,25}(?:\s+[\p{L}\p{N}_-]{2,25})?`
-		span := `(?:"([^"\n.!?]{2,35})"|«([^»\n.!?]{2,35})»|'([^'\n.!?]{2,35})'|(` + twoTok + `))`
+	getCmdRe = sync.OnceValue(func() cmdRegexSet {
 		return cmdRegexSet{
-			forget:     regexp.MustCompile(`(?im)^\s*(?:убери\s+из\s+словаря|забудь\s+термин|забудь\s+слово|удали\s+из\s+словаря|forget\s+term|remove\s+from\s+lexicon)\s*:?\s*["«']?([^"»'\n.!?]{2,40}?)["»']?\s*$`),
-			remColon:   regexp.MustCompile(`(?im)^\s*(?:запомни|добавь\s+в\s+словарь|remember|add\s+to\s+lexicon)\s*:\s*["«']?([^"»'—–=\n]{2,40}?)["»']?\s*(?:—|–|->|=|\s-\s)\s*([^\n]{3,160})`),
-			remMean:    regexp.MustCompile(`(?im)^\s*(?:когда\s+я\s+говорю|под)\s+["«']?([^"»'\n]{2,40}?)["»']?\s*,?\s*(?:я\s+)?имею\s+в\s+виду\s+([^\n]{3,160})`),
-			corrSaid:   regexp.MustCompile(`(?i)(?:я\s+сказал(?:а)?|имел(?:а)?\s+в\s+виду)\s+["«']?([^"»',\n]{2,35}?)["»']?\s*,?\s*а\s+(?:он\s+|оно\s+)?написал[оа]?\s+` + span),
-			corrInst:   regexp.MustCompile(`(?i)вместо\s+["«']?([^"»',\n]{2,35}?)["»']?\s+написал[оа]?\s+` + span),
-			corrNotRU:  regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}_])не\s+["«']?(` + twoTok + `)["»']?\s*,?\s+а\s+["«']?(` + twoTok + `)["»']?`),
-			corrNotEN:  regexp.MustCompile(`(?i)\bnot\s+["']?(` + twoTok + `)["']?\s*,?\s*(?:i\s+)?meant\s+["']?(` + twoTok + `)["']?`),
-			corrEnInst: regexp.MustCompile(`(?i)\b(?:i\s+)?(?:meant|said)\s+["']?(` + twoTok + `)["']?\s+instead\s+of\s+["']?(` + twoTok + `)["']?`),
+			forget:   regexp.MustCompile(`(?im)^\s*(?:убери\s+из\s+словаря|забудь\s+термин|забудь\s+слово|удали\s+из\s+словаря|forget\s+term|remove\s+from\s+lexicon)\s*:?\s*["«']?([^"»'\n.!?]{2,40}?)["»']?\s*$`),
+			remColon: regexp.MustCompile(`(?im)^\s*(?:запомни|добавь\s+в\s+словарь|remember|add\s+to\s+lexicon)\s*:\s*["«']?([^"»'—–=\n]{2,40}?)["»']?\s*(?:—|–|->|=|\s-\s)\s*([^\n]{3,160})`),
+			remMean:  regexp.MustCompile(`(?im)^\s*(?:когда\s+я\s+говорю|под)\s+["«']?([^"»'\n]{2,40}?)["»']?\s*,?\s*(?:я\s+)?имею\s+в\s+виду\s+([^\n]{3,160})`),
 		}
 	})
 )
@@ -844,52 +841,4 @@ func ParseChatMemoryCommand(text string) (action, alias, meaning string, ok bool
 		}
 	}
 	return "", "", "", false
-}
-
-func trimSecondStopWord(s string, stops map[string]bool) string {
-	if f := strings.Fields(s); len(f) == 2 && stops[strings.ToLower(f[1])] {
-		return f[0]
-	}
-	return s
-}
-
-// ExtractExplicitCorrections extracts (intended_terms, suppressed_wrong_terms) from inline user corrections.
-func ExtractExplicitCorrections(text string) (intended, suppressed []string) {
-	norm := linguistics.NormalizeText(text)
-	if !strings.Contains(norm, "написал") && !strings.Contains(norm, "не ") &&
-		!strings.Contains(norm, "not ") && !strings.Contains(norm, "instead of") {
-		return nil, nil
-	}
-	re := getCmdRe()
-	add := func(good, bad string) {
-		if g := strings.Trim(good, trimEdgeChars); g != "" {
-			intended = append(intended, g)
-		}
-		if b := strings.Trim(bad, trimEdgeChars); b != "" {
-			suppressed = append(suppressed, b)
-		}
-	}
-	for _, r := range []*regexp.Regexp{re.corrSaid, re.corrInst} {
-		for _, m := range r.FindAllStringSubmatch(norm, -1) {
-			add(m[1], cmp.Or(m[2], m[3], m[4], trimSecondStopWord(m[5], clauseStopRU)))
-		}
-	}
-	for _, spec := range []struct {
-		r     *regexp.Regexp
-		swap  bool
-		stops map[string]bool
-	}{
-		{re.corrNotRU, true, clauseStopRU},
-		{re.corrNotEN, true, clauseStopEN},
-		{re.corrEnInst, false, clauseStopEN},
-	} {
-		for _, m := range spec.r.FindAllStringSubmatch(norm, -1) {
-			if spec.swap {
-				add(trimSecondStopWord(m[2], spec.stops), m[1])
-			} else {
-				add(m[1], trimSecondStopWord(m[2], spec.stops))
-			}
-		}
-	}
-	return intended, suppressed
 }

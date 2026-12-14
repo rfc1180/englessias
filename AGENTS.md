@@ -6,9 +6,9 @@
 ## Architecture & File Map
 - `cmd/englessias/main.go` — standalone CLI entrypoint (`init`, `resolve`, `hook`, `remember`, `forget`, `lexicon`, `export`, `import`, `audit`, `impact`, `doctor`, `status`).
 - `internal/config/` — `~/.englessias` config persistence, `$VAR`/`${VAR}`/`%VAR%`/`~` path expansion, atomic writes (`0600`), and advisory file locking.
-- `internal/lexicon/` — personal lexicon persistence (`lexicon.json`), embedded starter pack (`demo_lexicon.tsv`), JSON/CSV/TSV/Markdown/stdin import, exports (`json`, `tsv`, `vocab-txt`, `rules-md`), inline corrections, and opt-in chat memory commands.
+- `internal/lexicon/` — personal lexicon persistence (`lexicon.json`), embedded starter pack (`demo_lexicon.tsv`), JSON/CSV/TSV/Markdown/stdin import, exports (`json`, `tsv`, `vocab-txt`, `rules-md`), and opt-in chat memory commands.
 - `internal/linguistics/` — Unicode NFC normalization, pluggable `LanguagePack` (`ru` + `en` included; derivational adjectives, diminutives, `IsRuSuffix`), cross-script phonetic skeletons, bounded Damerau-Levenshtein, and wrong-keyboard layout converter (`QWERTY ↔ ЙЦУКЕН`).
-- `internal/matcher/` — Stage-1 offline matcher implementing all 10 linguistic classes, mixed-script tokens, spoken English acronyms, `--explain` match traces, and URL/path stripping (Unix + Windows).
+- `internal/matcher/` — Stage-1 offline matcher implementing linguistic resolution, zero-reflection binary index cache (`matcher.cache`), mixed-script tokens, spoken English acronyms, `--explain` match traces, and URL/path stripping (Unix + Windows).
 - `internal/hooks/` — fail-open stdin/stdout JSON hook runtime (`--format standard|wrapped|antigravity|auto`), session receipt deduplication, and bounded `metrics.jsonl` telemetry.
 - `internal/audit/` — read-only multi-format transcript parser (`.jsonl`, `.jsonl.zst`, `.json`, `.md`), strict term-friction measurement, offline HTML dashboard (`--html`), Markdown report (`--markdown --redact`), before/after `impact`, and `doctor` diagnostics.
 - `internal/privacy/` — PII/secret detector, redactor, and opt-out parser.

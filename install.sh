@@ -43,7 +43,7 @@ if [ -n "${ENGLESSIAS_VERSION:-}" ]; then
     *)  TAG="v$TAG" ;;
   esac
 else
-  TAG="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" \
+  TAG="$(curl --proto '=https' --tlsv1.2 -fsSL "https://api.github.com/repos/${REPO}/releases/latest" \
     | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
     | head -n 1)"
   if [ -z "$TAG" ]; then
@@ -56,23 +56,23 @@ VERSION="${TAG#v}"
 ARCHIVE="englessias_${VERSION}_${OS}_${ARCH}.tar.gz"
 BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
 
-TMPDIR="$(mktemp -d)"
-trap 'rm -rf "$TMPDIR"' EXIT INT TERM
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK_DIR"' EXIT INT TERM
 
 printf 'Downloading englessias %s (%s/%s)...\n' "$TAG" "$OS" "$ARCH"
-curl -fsSL "${BASE_URL}/${ARCHIVE}" -o "${TMPDIR}/${ARCHIVE}"
-curl -fsSL "${BASE_URL}/checksums.txt" -o "${TMPDIR}/checksums.txt"
+curl --proto '=https' --tlsv1.2 -fsSL "${BASE_URL}/${ARCHIVE}" -o "${WORK_DIR}/${ARCHIVE}"
+curl --proto '=https' --tlsv1.2 -fsSL "${BASE_URL}/checksums.txt" -o "${WORK_DIR}/checksums.txt"
 
-EXPECTED="$(awk -v f="$ARCHIVE" '$2 == f || $2 == ("*" f) { print $1; exit }' "${TMPDIR}/checksums.txt")"
+EXPECTED="$(awk -v f="$ARCHIVE" '$2 == f || $2 == ("*" f) { print $1; exit }' "${WORK_DIR}/checksums.txt")"
 if [ -z "$EXPECTED" ]; then
   printf 'error: checksum for %s not found in checksums.txt\n' "$ARCHIVE" >&2
   exit 1
 fi
 
 if command -v sha256sum >/dev/null 2>&1; then
-  ACTUAL="$(sha256sum "${TMPDIR}/${ARCHIVE}" | awk '{ print $1 }')"
+  ACTUAL="$(sha256sum "${WORK_DIR}/${ARCHIVE}" | awk '{ print $1 }')"
 elif command -v shasum >/dev/null 2>&1; then
-  ACTUAL="$(shasum -a 256 "${TMPDIR}/${ARCHIVE}" | awk '{ print $1 }')"
+  ACTUAL="$(shasum -a 256 "${WORK_DIR}/${ARCHIVE}" | awk '{ print $1 }')"
 else
   printf 'error: neither sha256sum nor shasum found to verify archive\n' >&2
   exit 1
@@ -83,14 +83,14 @@ if [ "$ACTUAL" != "$EXPECTED" ]; then
   exit 1
 fi
 
-mkdir -p "${TMPDIR}/extract"
-tar -xzf "${TMPDIR}/${ARCHIVE}" -C "${TMPDIR}/extract"
-if [ ! -f "${TMPDIR}/extract/englessias" ]; then
+mkdir -p "${WORK_DIR}/extract"
+tar -xzf "${WORK_DIR}/${ARCHIVE}" -C "${WORK_DIR}/extract"
+if [ ! -f "${WORK_DIR}/extract/englessias" ]; then
   printf 'error: englessias binary not found in archive %s\n' "$ARCHIVE" >&2
   exit 1
 fi
 mkdir -p "$INSTALL_DIR"
-install -m 755 "${TMPDIR}/extract/englessias" "${INSTALL_DIR}/englessias"
+install -m 755 "${WORK_DIR}/extract/englessias" "${INSTALL_DIR}/englessias"
 
 printf 'Installed %s -> %s/englessias\n' "$("${INSTALL_DIR}/englessias" --version)" "$INSTALL_DIR"
 case ":${PATH:-}:" in
