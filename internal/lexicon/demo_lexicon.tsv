@@ -1,0 +1,21 @@
+# Generic starter tech & dictation lexicon (built-in RU+EN examples; 100% vendor-neutral, zero personal data)
+# Format: Term|alias1, alias2|Meaning|when:kw1,kw2;not:kw3
+Docker|докер, док|Container runtime and image builder|when:контейнер,образ,композ,порт,запусти,подними,docker,compose,container;not:документ,документация
+Kubernetes|кубер, кубернетис, куб, k8s, к8с|Container orchestration platform (kubectl / clusters)
+PostgreSQL|постгрес, постгре, пг, postgres, pg|Relational SQL database
+Redis|редис|In-memory key-value store and cache|when:кэш,ключ,очередь,сессия,брокер,сервер,redis,cache,queue,broker;not:салат,овощ,грядка
+Pull Request|пр, пулреквест, пуллреквест, pr|Git pull request / code review branch|when:гит,ветка,мерж,код,ревью,коммит,git,branch,merge,diff,review;not:пиар,маркетинг,сми,реклама
+Git|гит|Distributed version control system
+Webhook|вебхук, веб-хук, веб хук|HTTP callback triggered on external events
+Cache|кэш, кеш|In-memory or prompt cache (not cash money)|not:деньги,нал,наличка,оплата,рубль,доллар
+Deploy|деплой, выкатка|Deploy code or service to staging/production
+Localhost|локалка, локалхост|Local development server running on 127.0.0.1
+Production|прод, продакшн|Live production environment
+Repository|репа, репо|Git code repository
+Auth|аут, оус, аус|Authentication and authorization layer (OAuth / JWT / sessions)|not:футбол,теннис,спорт
+Head|хед, хэд|Git HEAD pointer or HTTP HEAD request|when:гит,ветка,коммит,ребейз,откат,git,commit,branch,http,запрос,rebase
+Type|тайп|Static type annotation or schema type|when:типизация,интерфейс,схема,аннотация,typescript,mypy,pyright,interface,schema
+CLI|сиэлай, цли|Command-line interface tool
+MCP|эмсипи, mcp-сервер|Model Context Protocol — tool/context protocol for AI agents
+API|апи|Application Programming Interface
+CI/CD|cicd, сиайсиди|Continuous Integration and Continuous Delivery

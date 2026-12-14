@@ -1,0 +1,422 @@
+package audit
+
+import (
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/rfc1180/englessias/internal/config"
+	"github.com/rfc1180/englessias/internal/lexicon"
+	"github.com/rfc1180/englessias/internal/linguistics"
+)
+
+const (
+	minBaselineSessions = 10
+	minPostSessions     = 10
+)
+
+var deformedMatchTypes = linguistics.WordSet("stem translit layout typo dictation_glue dictation_split correction")
+
+// ImpactOptions configures ComputeImpact.
+type ImpactOptions struct {
+	Days          int
+	Limit         int
+	Base          string
+	PostChatFiles []ChatFileRef
+	Sources       []config.SourceSpec
+}
+
+// TermHitCount pairs a helped term with its hit count.
+type TermHitCount struct {
+	Term  string `json:"term"`
+	Count int    `json:"count"`
+}
+
+// LatencySummary summarizes observed hook latency percentiles in ms.
+type LatencySummary struct {
+	P50All    float64 `json:"p50_all"`
+	P95All    float64 `json:"p95_all"`
+	P50Stage1 float64 `json:"p50_stage1"`
+}
+
+// ObservedMetrics summarizes factual telemetry from metrics.jsonl.
+type ObservedMetrics struct {
+	WindowDays          int            `json:"window_days"`
+	HookInvocations     int            `json:"hook_invocations"`
+	UserPromptChecks    int            `json:"user_prompt_checks"`
+	HintsFired          int            `json:"hints_fired"`
+	SoftHits            int            `json:"soft_hits"`
+	FireRatePct         float64        `json:"fire_rate_pct"`
+	DeformedTermRescues int            `json:"deformed_term_rescues"`
+	ExactOnlyHits       int            `json:"exact_only_hits"`
+	HookTaxTokens       int            `json:"hook_tax_tokens"`
+	AvgTokensPerHint    float64        `json:"avg_tokens_per_hint"`
+	LatencyMS           LatencySummary `json:"latency_ms"`
+	Stages              map[string]int `json:"stages"`
+	MatchTypes          map[string]int `json:"match_types"`
+	TopHelpedTerms      []TermHitCount `json:"top_helped_terms"`
+}
+
+// BeforeAfterReport summarizes non-overlapping pre/post baseline audit comparison.
+type BeforeAfterReport struct {
+	Status                      string                `json:"status"` // no_baseline | insufficient_baseline | insufficient_data | ready
+	Message                     string                `json:"message,omitempty"`
+	SourcesHint                 string                `json:"sources_hint,omitempty"`
+	MinBaselineSessionsRequired int                   `json:"min_baseline_sessions_required,omitempty"`
+	MinSessionsRequired         int                   `json:"min_sessions_required,omitempty"`
+	BaselineDate                string                `json:"baseline_date,omitempty"`
+	BaselineSessions            int                   `json:"baseline_sessions,omitempty"`
+	PostSessions                int                   `json:"post_sessions,omitempty"`
+	BaselineFrictionPct         float64               `json:"baseline_friction_pct,omitempty"`
+	PostFrictionPct             float64               `json:"post_friction_pct,omitempty"`
+	DeltaFrictionPct            float64               `json:"delta_friction_pct,omitempty"`
+	BaselineTargetedSessions    int                   `json:"baseline_targeted_search_sessions,omitempty"`
+	PostTargetedSessions        int                   `json:"post_targeted_search_sessions,omitempty"`
+	BaselineTargetedPct         float64               `json:"baseline_targeted_search_pct,omitempty"`
+	PostTargetedPct             float64               `json:"post_targeted_search_pct,omitempty"`
+	DeltaTargetedPct            float64               `json:"delta_targeted_search_pct,omitempty"`
+	BaselineFrictionWallTimeMin float64               `json:"baseline_friction_wall_time_min,omitempty"`
+	PostFrictionWallTimeMin     float64               `json:"post_friction_wall_time_min,omitempty"`
+	BaselineFrictionSecMedian   float64               `json:"baseline_friction_sec_median,omitempty"`
+	PostFrictionSecMedian       float64               `json:"post_friction_sec_median,omitempty"`
+	DeltaFrictionSecMedian      float64               `json:"delta_friction_sec_median,omitempty"`
+	BaselineFrictionSecPerChat  float64               `json:"baseline_friction_sec_per_chat,omitempty"`
+	PostFrictionSecPerChat      float64               `json:"post_friction_sec_per_chat,omitempty"`
+	DeltaFrictionSecPerChat     float64               `json:"delta_friction_sec_per_chat,omitempty"`
+	BaselineFrictionTokens      int                   `json:"baseline_friction_tokens,omitempty"`
+	PostFrictionTokens          int                   `json:"post_friction_tokens,omitempty"`
+	BaselineTokensPerChat       int                   `json:"baseline_tokens_per_chat,omitempty"`
+	PostTokensPerChat           int                   `json:"post_tokens_per_chat,omitempty"`
+	DeltaTokensPerChat          int                   `json:"delta_tokens_per_chat,omitempty"`
+	NewCandidateTerms           []RecurringTermRecord `json:"new_candidate_terms,omitempty"`
+}
+
+// ImpactReport is the top-level output of `englessias impact`.
+type ImpactReport struct {
+	WindowDays  int               `json:"window_days"`
+	Observed    ObservedMetrics   `json:"observed"`
+	BeforeAfter BeforeAfterReport `json:"before_after"`
+}
+
+// ParseUTC parses an ISO-8601 UTC timestamp ("YYYY-MM-DDTHH:MM:SSZ") without DST drift.
+func ParseUTC(ts string) float64 {
+	if t, err := time.Parse("2006-01-02T15:04:05Z", strings.TrimSpace(ts)); err == nil {
+		return float64(t.UTC().Unix())
+	}
+	return 0.0
+}
+
+func findNewCandidateTerms(postAudit AuditReport, root string, langs []string, limit int) []RecurringTermRecord {
+	entries, _ := lexicon.Load(root, false)
+	known := make(map[string]bool, len(entries)*4)
+	for _, e := range entries {
+		for _, f := range append([]string{e.Term}, e.Aliases...) {
+			if nf := strings.TrimSpace(linguistics.NormalizeText(f)); nf != "" {
+				known[nf] = true
+				for _, st := range linguistics.StemVariants(nf, langs) {
+					known[st] = true
+				}
+			}
+		}
+	}
+	var out []RecurringTermRecord
+	for _, item := range postAudit.TopRecurringTerms {
+		nt := strings.TrimSpace(linguistics.NormalizeText(item.Term))
+		if nt == "" || known[nt] || slices.ContainsFunc(linguistics.StemVariants(nt, langs), func(st string) bool { return known[st] }) {
+			continue
+		}
+		if out = append(out, item); len(out) >= limit {
+			break
+		}
+	}
+	return out
+}
+
+func computeObserved(mpath string, days int) ObservedMetrics {
+	cutoffTS := float64(time.Now().Unix()) - float64(days)*86400.0
+	stages, matchTypes, topTerms := make(map[string]int), make(map[string]int), make(map[string]int)
+	var latAll, latS1 []float64
+	var rowsN, totalHintTokens, totalHintsFired, totalSoftHits, deformedRescues, exactOnlyHits int
+	if raw, err := os.ReadFile(mpath); err == nil {
+		for _, line := range strings.Split(string(raw), "\n") {
+			var r struct {
+				TS, Stage  string
+				MS         float64
+				HintsN     int      `json:"hints_n"`
+				SoftHits   int      `json:"soft_hits"`
+				HintTokens int      `json:"hint_tokens"`
+				MatchTypes []string `json:"match_types"`
+				Terms      []string `json:"terms"`
+			}
+			if line = strings.TrimSpace(line); line == "" || json.Unmarshal([]byte(line), &r) != nil {
+				continue
+			}
+			if ep := ParseUTC(r.TS); ep > 0 && ep < cutoffTS {
+				continue
+			}
+			rowsN++
+			st := cmp.Or(r.Stage, "unknown")
+			stages[st]++
+			if st != "fast_inv" {
+				latAll = append(latAll, r.MS)
+			}
+			if st == "stage1_hit" {
+				latS1 = append(latS1, r.MS)
+			}
+			totalSoftHits += r.SoftHits
+			if r.HintsN <= 0 {
+				continue
+			}
+			totalHintsFired++
+			totalHintTokens += r.HintTokens
+			isDeformed := false
+			for _, mt := range r.MatchTypes {
+				matchTypes[mt]++
+				isDeformed = isDeformed || deformedMatchTypes[mt]
+			}
+			if isDeformed {
+				deformedRescues++
+			} else {
+				exactOnlyHits++
+			}
+			for _, t := range r.Terms {
+				topTerms[t]++
+			}
+		}
+	}
+	avgTok := 0.0
+	if totalHintsFired > 0 {
+		avgTok = round1(float64(totalHintTokens) / float64(totalHintsFired))
+	}
+	helped := make([]TermHitCount, 0, len(topTerms))
+	for term, cnt := range topTerms {
+		helped = append(helped, TermHitCount{term, cnt})
+	}
+	slices.SortFunc(helped, func(a, b TermHitCount) int { return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(a.Term, b.Term)) })
+	return ObservedMetrics{
+		WindowDays: days, HookInvocations: rowsN, UserPromptChecks: len(latAll),
+		HintsFired: totalHintsFired, SoftHits: totalSoftHits, FireRatePct: pctOf(totalHintsFired, len(latAll)),
+		DeformedTermRescues: deformedRescues, ExactOnlyHits: exactOnlyHits,
+		HookTaxTokens: totalHintTokens, AvgTokensPerHint: avgTok,
+		LatencyMS: LatencySummary{percentile(latAll, 50), percentile(latAll, 95), percentile(latS1, 50)},
+		Stages:    stages, MatchTypes: matchTypes, TopHelpedTerms: helped[:min(len(helped), 15)],
+	}
+}
+
+func computeBeforeAfter(opts ImpactOptions, root string, cfg config.Config, langs []string) BeforeAfterReport {
+	raw, err := os.ReadFile(filepath.Join(root, "baseline.json"))
+	var baseline AuditReport
+	if err != nil || json.Unmarshal(raw, &baseline) != nil || (baseline.GeneratedAt == "" && baseline.BaselineTS <= 0) {
+		return BeforeAfterReport{Status: "no_baseline", Message: "No baseline.json found. Run `englessias audit --save-baseline` first."}
+	}
+	bTS, bSessions, bPct := cmp.Or(baseline.BaselineTS, ParseUTC(baseline.GeneratedAt)), baseline.SessionsScanned, baseline.ChatsWithTermFrictionPct
+	if bTS <= 0 || bSessions < minBaselineSessions {
+		return BeforeAfterReport{
+			Status: "insufficient_baseline", MinBaselineSessionsRequired: minBaselineSessions,
+			BaselineDate: baseline.GeneratedAt, BaselineSessions: bSessions, BaselineFrictionPct: bPct,
+			Message: fmt.Sprintf("Baseline only has %d sessions (or invalid timestamp); need >= %d baseline sessions before claiming a delta. Re-run `englessias audit --source <glob> --save-baseline`.", bSessions, minBaselineSessions),
+		}
+	}
+	effSources, sourcesHint := opts.Sources, ""
+	if opts.PostChatFiles == nil && effSources == nil && len(cfg.HistorySources) == 0 && len(baseline.SourcesUsed) > 0 {
+		effSources = baseline.SourcesUsed
+		sourcesHint = "Reused sources_used from baseline.json because history_sources is empty in config.json. Add them to config.json under history_sources for automatic impact checks."
+	}
+	limit := opts.Limit
+	if limit <= 0 {
+		limit = max(80, min(500, bSessions))
+	}
+	post := RunAudit(AuditOptions{Limit: limit, Base: root, ChatFiles: opts.PostChatFiles, Sources: effSources, SinceTS: bTS, TopSessions: 10})
+	newCands := findNewCandidateTerms(post, root, langs, 10)
+	if post.SessionsScanned < minPostSessions {
+		return BeforeAfterReport{
+			Status: "insufficient_data", MinSessionsRequired: minPostSessions,
+			BaselineDate: baseline.GeneratedAt, BaselineSessions: bSessions, BaselineFrictionPct: bPct,
+			PostSessions: post.SessionsScanned, NewCandidateTerms: newCands, SourcesHint: sourcesHint,
+			Message: fmt.Sprintf("Only %d post-baseline sessions found (need >= %d before claiming a delta).", post.SessionsScanned, minPostSessions),
+		}
+	}
+	bTargPct, pTargPct := pctOf(baseline.TargetedSearchSessions, bSessions), pctOf(post.TargetedSearchSessions, post.SessionsScanned)
+	bWallSec := cmp.Or(baseline.FrictionWallTimeSec, baseline.FrictionWallTimeMin*60.0)
+	pWallSec := cmp.Or(post.FrictionWallTimeSec, post.FrictionWallTimeMin*60.0)
+	bSecPerChat := round1(bWallSec / float64(bSessions))
+	pSecPerChat := round1(pWallSec / float64(post.SessionsScanned))
+	bTokPerChat := int(math.Round(float64(baseline.FrictionTokens) / float64(bSessions)))
+	pTokPerChat := int(math.Round(float64(post.FrictionTokens) / float64(post.SessionsScanned)))
+	return BeforeAfterReport{
+		Status: "ready", BaselineDate: baseline.GeneratedAt, BaselineSessions: bSessions, PostSessions: post.SessionsScanned,
+		BaselineFrictionPct: bPct, PostFrictionPct: post.ChatsWithTermFrictionPct, DeltaFrictionPct: round1(post.ChatsWithTermFrictionPct - bPct),
+		BaselineTargetedSessions: baseline.TargetedSearchSessions, PostTargetedSessions: post.TargetedSearchSessions,
+		BaselineTargetedPct: bTargPct, PostTargetedPct: pTargPct, DeltaTargetedPct: round1(pTargPct - bTargPct),
+		BaselineFrictionWallTimeMin: baseline.FrictionWallTimeMin, PostFrictionWallTimeMin: post.FrictionWallTimeMin,
+		BaselineFrictionSecMedian: baseline.FrictionSecMedian, PostFrictionSecMedian: post.FrictionSecMedian,
+		DeltaFrictionSecMedian: round1(post.FrictionSecMedian - baseline.FrictionSecMedian),
+		BaselineFrictionSecPerChat: bSecPerChat, PostFrictionSecPerChat: pSecPerChat,
+		DeltaFrictionSecPerChat: round1(pSecPerChat - bSecPerChat),
+		BaselineFrictionTokens: baseline.FrictionTokens, PostFrictionTokens: post.FrictionTokens,
+		BaselineTokensPerChat: bTokPerChat, PostTokensPerChat: pTokPerChat,
+		DeltaTokensPerChat: pTokPerChat - bTokPerChat,
+		NewCandidateTerms: newCands, SourcesHint: sourcesHint,
+	}
+}
+
+// ComputeImpact reports factual observed metrics separately from non-overlapping before/after deltas.
+func ComputeImpact(opts ImpactOptions) ImpactReport {
+	days, root := cmp.Or(opts.Days, 7), config.ResolveBase(opts.Base)
+	cfg, _ := config.Load(root, false)
+	return ImpactReport{
+		WindowDays:  days,
+		Observed:    computeObserved(filepath.Join(root, "metrics.jsonl"), days),
+		BeforeAfter: computeBeforeAfter(opts, root, cfg, effectiveLangs(nil, cfg.Languages)),
+	}
+}
+
+// FormatSignedIntCommas formats a signed integer with leading +/- and thousands commas.
+func FormatSignedIntCommas(n int) string {
+	if n > 0 {
+		return "+" + FormatIntCommas(n)
+	}
+	return FormatIntCommas(n)
+}
+
+// FormatImpactMarkdown renders a shareable GitHub-flavored Markdown impact report with apples-to-apples per-chat deltas.
+func FormatImpactMarkdown(rep ImpactReport) string {
+	obs, ba := rep.Observed, rep.BeforeAfter
+	lines := []string{
+		fmt.Sprintf("# englessias Impact Report (last %d days)", obs.WindowDays), "",
+		"## Observed Local Hook Telemetry", "",
+	}
+	obsRows := [][]string{
+		{"Prompt checks", FormatIntCommas(obs.UserPromptChecks)},
+		{"Hints fired", fmt.Sprintf("%s (%.1f%%)", FormatIntCommas(obs.HintsFired), obs.FireRatePct)},
+		{"Deformed-term rescues", FormatIntCommas(obs.DeformedTermRescues)},
+		{"Median latency (p50 / p95)", fmt.Sprintf("%.1f ms / %.1f ms", obs.LatencyMS.P50All, obs.LatencyMS.P95All)},
+		{"Avg hint size", fmt.Sprintf("~%.0f tok", obs.AvgTokensPerHint)},
+		{"Total hook token tax", FormatIntCommas(obs.HookTaxTokens) + " tok"},
+	}
+	lines = append(lines, RenderTable([]string{"Metric", "Value"}, obsRows, []string{"l", "r"}, nil, false)...)
+	lines = append(lines, "", "## Before / After (per-chat normalized)", "")
+	if ba.Status == "ready" {
+		if ba.BaselineDate != "" {
+			lines = append(lines, fmt.Sprintf("- **Baseline:** `%s` (%d chats) vs **Post-baseline:** %d chats", ba.BaselineDate[:min(len(ba.BaselineDate), 10)], ba.BaselineSessions, ba.PostSessions), "")
+		} else {
+			lines = append(lines, fmt.Sprintf("- **Sample:** %d baseline chats vs %d post-baseline chats", ba.BaselineSessions, ba.PostSessions), "")
+		}
+		baRows := [][]string{
+			{"Chats with word stumbles", fmt.Sprintf("%.1f%%", ba.BaselineFrictionPct), fmt.Sprintf("%.1f%%", ba.PostFrictionPct), fmt.Sprintf("%+.1f pp", ba.DeltaFrictionPct)},
+			{"Targeted search chats", fmt.Sprintf("%.1f%%", ba.BaselineTargetedPct), fmt.Sprintf("%.1f%%", ba.PostTargetedPct), fmt.Sprintf("%+.1f pp", ba.DeltaTargetedPct)},
+			{"Median wait / affected chat", fmt.Sprintf("%.1f s", ba.BaselineFrictionSecMedian), fmt.Sprintf("%.1f s", ba.PostFrictionSecMedian), fmt.Sprintf("%+.1f s", ba.DeltaFrictionSecMedian)},
+			{"Avg wait / chat", fmt.Sprintf("%.1f s", ba.BaselineFrictionSecPerChat), fmt.Sprintf("%.1f s", ba.PostFrictionSecPerChat), fmt.Sprintf("%+.1f s", ba.DeltaFrictionSecPerChat)},
+		}
+		if ba.BaselineTokensPerChat > 0 || ba.PostTokensPerChat > 0 {
+			baRows = append(baRows, []string{
+				"Friction tokens / chat",
+				FormatIntCommas(ba.BaselineTokensPerChat),
+				FormatIntCommas(ba.PostTokensPerChat),
+				FormatSignedIntCommas(ba.DeltaTokensPerChat),
+			})
+		}
+		lines = append(lines, RenderTable([]string{"Metric", "Before", "After", "Change"}, baRows, []string{"l", "r", "r", "r"}, nil, false)...)
+	} else {
+		lines = append(lines, fmt.Sprintf("- **Status:** %s", cmp.Or(ba.Message, ba.Status)))
+	}
+	if len(obs.TopHelpedTerms) > 0 {
+		lines = append(lines, "", "## Top Helped Terms", "")
+		for _, it := range obs.TopHelpedTerms[:min(10, len(obs.TopHelpedTerms))] {
+			lines = append(lines, fmt.Sprintf("- `%s` — %d hits", mdCell(it.Term), it.Count))
+		}
+	}
+	if len(ba.NewCandidateTerms) > 0 {
+		lines = append(lines, "", "## New Candidate Terms (not in lexicon)", "")
+		for _, it := range ba.NewCandidateTerms[:min(10, len(ba.NewCandidateTerms))] {
+			lines = append(lines, fmt.Sprintf("- `%s` — %d chats (%d stumbles)", mdCell(it.Term), it.Sessions, it.PainSessions))
+		}
+	}
+	return strings.TrimRight(strings.Join(lines, "\n"), "\n") + "\n"
+}
+
+// ---- Doctor diagnostics ----
+
+// SourceMatchStatus reports matched files for a single configured history_sources pattern.
+type SourceMatchStatus struct {
+	Pattern string `json:"pattern"`
+	Matches int    `json:"matches"`
+}
+
+// DoctorReport summarizes local setup health strictly read-only.
+type DoctorReport struct {
+	GoVersion         string   `json:"go_version"`
+	DataDir           string   `json:"data_dir"`
+	DataDirExists     bool     `json:"data_dir_exists"`
+	ConfigExists      bool     `json:"config_exists"`
+	ConfigValid       bool     `json:"config_valid"`
+	AllowInlineMemory bool     `json:"allow_inline_memory"`
+	Languages         []string `json:"languages"`
+	ZstdAvailable     bool     `json:"zstd_available"`
+	Lexicon           struct {
+		Exists  bool `json:"exists"`
+		Valid   bool `json:"valid"`
+		Terms   int  `json:"terms"`
+		Aliases int  `json:"aliases"`
+	} `json:"lexicon"`
+	HistorySources struct {
+		Configured        int                 `json:"configured"`
+		TotalMatchedFiles int                 `json:"total_matched_files"`
+		Items             []SourceMatchStatus `json:"items"`
+	} `json:"history_sources"`
+	Warnings []string `json:"warnings"`
+}
+
+func pathExists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+// RunDoctor inspects ~/.englessias read-only without touching external configs.
+func RunDoctor(base string) DoctorReport {
+	root := config.ResolveBase(base)
+	rep := DoctorReport{
+		GoVersion: runtime.Version(), DataDir: root, DataDirExists: pathExists(root),
+		ConfigExists: pathExists(filepath.Join(root, "config.json")), ZstdAvailable: ZstdAvailable(), Warnings: []string{},
+	}
+	rep.HistorySources.Items = []SourceMatchStatus{}
+	cfg, err := config.Load(root, true)
+	if err != nil {
+		rep.Warnings = append(rep.Warnings, err.Error())
+		cfg, _ = config.Load(root, false)
+	} else {
+		rep.ConfigValid = true
+	}
+	rep.AllowInlineMemory, rep.Languages, rep.Lexicon.Exists = cfg.AllowInlineMemory, cfg.Languages, pathExists(lexicon.Path(root))
+	if entries, err := lexicon.Load(root, true); err != nil {
+		rep.Warnings = append(rep.Warnings, err.Error())
+	} else {
+		rep.Lexicon.Valid, rep.Lexicon.Terms = true, len(entries)
+		for _, e := range entries {
+			rep.Lexicon.Aliases += len(e.Aliases)
+		}
+		if len(entries) == 0 {
+			rep.Warnings = append(rep.Warnings, "Lexicon is empty. Run `englessias init --with-demo` or `englessias remember ...`.")
+		}
+	}
+	if cfg.HistorySourcesInvalid {
+		rep.Warnings = append(rep.Warnings, "config.json: `history_sources` must be a JSON list of glob strings, not a scalar value.")
+	} else {
+		for _, src := range cfg.HistorySources {
+			if pat := src.EffectivePattern(); pat != "" {
+				n := len(GlobFiles(pat))
+				rep.HistorySources.Items = append(rep.HistorySources.Items, SourceMatchStatus{pat, n})
+				rep.HistorySources.TotalMatchedFiles += n
+				if n == 0 {
+					rep.Warnings = append(rep.Warnings, fmt.Sprintf("history_sources glob matched 0 files: %s", pat))
+				}
+			}
+		}
+		rep.HistorySources.Configured = len(rep.HistorySources.Items)
+	}
+	return rep
+}

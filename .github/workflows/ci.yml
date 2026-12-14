@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        go-version: ["1.22", "1.23"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go-version }}
+      - name: Vet and run unit tests (with -race on Unix)
+        shell: bash
+        run: |
+          go vet ./...
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            go test -v ./...
+          else
+            go test -race -v ./...
+          fi
+      - name: Build binary and verify CLI smoke checks
+        shell: bash
+        run: |
+          BIN="./englessias-ci"
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            BIN="./englessias-ci.exe"
+          fi
+          go build -o "$BIN" ./cmd/englessias
+          export ENGLESSIAS_HOME="${RUNNER_TEMP}/englessias_ci"
+          "$BIN" --version
+          "$BIN" init --with-demo
+          "$BIN" doctor --json
+          "$BIN" resolve "подними контейнер в докере и проверь пост гре" --explain --no-metrics
+          "$BIN" resolve "почисти кэш в редисе и посмотри пше статус" --json --explain --no-metrics
+          printf '{"prompt":"проверь гит и пше","session_id":"ci-smoke"}' | "$BIN" hook --format standard
+          printf '{"prompt":"проверь гит","session_id":"ci-smoke-w"}' | "$BIN" hook --format wrapped
+          printf '| Term | Aliases | Meaning |\n|---|---|---|\n| SmokeTerm | смоук | CI smoke entry |\n' | "$BIN" import -
+          "$BIN" export --format json > /dev/null
+          "$BIN" export --format tsv > /dev/null
+          "$BIN" export --format vocab-txt > /dev/null
+          "$BIN" export --format rules-md > /dev/null
+          "$BIN" impact --days 7 --json
+          rm -f "$BIN"

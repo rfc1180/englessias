@@ -1,0 +1,8 @@
+/englessias
+*.test
+*.out
+dist/
+build/
+.DS_Store
+*.bak-*
+.env
