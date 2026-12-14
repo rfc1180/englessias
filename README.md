@@ -53,16 +53,16 @@ User prompt (untouched): check post gres in kuber netes
 
 ## Why we built this
 
-What one misunderstood term costs inside a single turn (median across `1,259` full interactive chats):
-
-<p align="center">
-  <img src="assets/turn-anatomy.png" alt="Anatomy of one turn (median across 1,259 full chats): missed turn 43.7 s (18 model steps, 24 tool calls) vs clean turn 12.6 s (5 model steps, 6 tool calls); englessias overhead <2 ms lookup (~12 ms CLI) and ~30-60 tok" width="100%" />
-</p>
-
-How often this happens across **5 AI coding agents** (`1,259` full interactive sessions, `12,467` turns, zero pre-prompt lexicon):
+How often term-lookup friction happens across **5 AI coding agents** (`1,259` full interactive sessions, `12,467` turns, zero pre-prompt lexicon):
 
 <p align="center">
   <img src="assets/benchmark.png" alt="Real-world 5-agent audit across 1,259 full interactive sessions: 67.0% chats hit term friction, 17.5% of all prompts, 18.5 h pure term-search wait, 0.6% literal dictation rules hit" width="100%" />
+</p>
+
+What one misunderstood term costs inside a single turn (median across those `1,259` full interactive chats):
+
+<p align="center">
+  <img src="assets/turn-anatomy.png" alt="Anatomy of one turn (median across 1,259 full chats): missed turn 43.7 s (18 model steps, 24 tool calls) vs clean turn 12.6 s (5 model steps, 6 tool calls); englessias overhead <2 ms lookup (~12 ms CLI) and ~30-60 tok" width="100%" />
 </p>
 
 > *Why built-in OS dictation dictionaries don't solve this:* 336 literal replacement rules fired in only **0.6%** of real mixed-language dictations (`1 / 164`) because literal matching breaks on inflections, stems, and speech-to-text drift.
