@@ -21,32 +21,35 @@
   <img src="assets/cover.png" alt="ENG direct path vs ES/RU/JA + ENG untangled via englessias" width="100%" />
 </p>
 
-In pure English, AI coding agents go straight to the goal. When you type or dictate in your native language mixed with English — inflected tool names, phonetic transliteration, wrong keyboard layouts, voice dictation splits, context-aware homonyms, or inline corrections — the agent hits `?` and wastes turns searching your repo or guessing wrong.
+Native English users have one language for everything — prompts, apps, models, docs, and code. Everyone else thinks and dictates in their own language while the tools, services, and repos around them are in English.
 
-**`englessias`** catches that `?` offline in **`<2 ms` lookup (`~12 ms` cold CLI)** before the model starts. It **never rewrites your prompt**, adds only ~30–60 tokens of short advisory hints when needed, and stays completely silent (`0` tokens) on clean prompts. Single static zero-dependency Go binary — no Python runtime, no API keys, no background daemon. See [`LINGUISTICS.md`](LINGUISTICS.md) for all 10 linguistic mechanics.
+Your AI agent will almost always figure it out eventually — but the cost hides inside the turn: extra disk searches, 2–3× more steps, and 20–40 seconds lost on almost every sixth prompt.
+
+**`englessias`** quietly slips a tiny pre-prompt cheat sheet to the agent in **`<2 ms` lookup (`~12 ms` cold CLI)** before the model starts: which term you meant, what it maps to, and where to look (a local file, project path, or URL via `--ref`). It **never rewrites your prompt**, adds ~30–60 tokens only when needed, and stays completely silent (`0` tokens) on clean prompts. Single static zero-dependency Go binary — no Python runtime, no API keys, no background daemon. See [`LINGUISTICS.md`](LINGUISTICS.md) for all 10 linguistic mechanics.
 
 ---
 
 ## What `englessias` catches
 
-| What you type or dictate | Without `englessias` | With `englessias` (offline, 0 API calls) |
+| What you type or dictate | Without `englessias` (from real chats) | With `englessias` (offline, 0 API calls) |
 | --- | --- | --- |
-| `check post gres in kuber netes` *(EN voice-dictation split)* | Misses split terms or greps your repo | Adds `Kubernetes` + `PostgreSQL` |
-| `not redis, I meant postgres` *(EN inline correction)* | Keeps stale context or checks both tools | Suppresses `Redis`, adds `PostgreSQL` |
-| `desplegar to prod` / `kannst du deployen` / `デプロイ to prod` *(ES / DE / JA aliases via `remember`)* | Guesses meaning or asks to clarify | Adds `Deploy` + `Production` |
-| `посмотри пше статус` *(typed `git` on RU layout)* | Trips over `пше` or asks what you meant | Adds `Git` (`пше` → `git`) |
-| `почисти кэш в редисе` vs `нужен кэш наличкой` *(context-aware homonym: cache vs cash)* | Triggers `Cache` on everyday money or misses `редисе` | Adds `Cache` + `Redis` for dev; stays silent (**0 tokens**) on cash |
-| `write a short release checklist` *(clean prompt)* | Normal response | Stays silent (**0 tokens**) |
+| `к дипсику` *(2 words, inflected translit)* | **12 steps, 10 actions, 5 searches** just to figure out the word | Adds `DeepSeek` + where to look (`--ref`) |
+| `в хроме` *(translit for `Chrome`)* | **84%** trigger disk search, **2× steps**, **3× actions** | Adds `Chrome` before the turn starts |
+| `Spoken ли` *(voice dictation split of `Spokenly`)* | **23 searches, ~7 minutes** wasted hunting the repo | Resolves `Spokenly` in `<2 ms` |
+| `посмотри пше статус` *(typed `git` on wrong layout)* | Trips over `пше` or asks what you meant | Adds `Git` (`пше` → `git`) |
+| `почисти кэш в редисе` vs `нужен кэш наличкой` *(context homonym)* | Fires `Cache` on everyday cash or misses `редисе` | Adds `Cache` + `Redis` for dev; silent (**0 tok**) on cash |
+| `not redis, I meant postgres` *(inline correction)* / clean prompt | Keeps stale context or checks both tools | Suppresses `Redis`, adds `PostgreSQL` (**0 tok** on clean prompts) |
 
-> *Rows 1–2 and 4–6 work out of the box with `englessias init --with-demo` (built-in EN + RU starter pack). Row 3 uses one command: `englessias remember Deploy --aliases "desplegar,deployen,デプロイ" "Deploy code or service to staging/production"`. Add any language or team slang with `remember` / `import`, or plug in a language pack (see [`LINGUISTICS.md`](LINGUISTICS.md)).*
+> *Rows 4–6 work out of the box with `englessias init --with-demo` (built-in EN + RU starter pack). Rows 1–3 are real cases from 5 months of logs (also: `Gemini` vs `гемини` jumped disk search from **37% → 56%**). Add your own tools, internal projects, and file pointers in one command: `englessias remember DeepSeek --aliases "дипсик,дипсика,дипсику" --ref "docs/deepseek.md" "DeepSeek API gateway"`. Works for any language via `remember` / `import` (see [`LINGUISTICS.md`](LINGUISTICS.md)).*
 
 **What your agent actually sees:**
 
 ```text
-User prompt (untouched): check post gres in kuber netes
-[englessias] (~44 tok, <2 ms lookup):
-- Kubernetes — Container orchestration platform (kubectl / clusters)
-- PostgreSQL — Relational SQL database
+User prompt (untouched): подключи к дипсику и поправь кэш в редисе
+[englessias] (~46 tok, <2 ms lookup):
+- DeepSeek — DeepSeek API gateway [docs/deepseek.md]
+- Cache — Application / HTTP / Redis cache layer
+- Redis — In-memory key-value store and cache
 ```
 
 ---
@@ -158,7 +161,7 @@ englessias impact --days 7 --html
 
 As you audit chats and add your own projects and domain terms (`englessias remember`), `englessias` builds one clean local glossary you own — ready to export anywhere in a single command:
 
-- **Voice dictation & transcription (`--format vocab-txt`):** feed your project names and domain terms into Wispr Flow, Superwhisper, Whisper / MacWhisper, or meeting transcribers so speech-to-text gets them right from the start.
+- **Voice dictation, launchers & transcription (`--format vocab-txt`):** feed your project names and domain terms into Wispr Flow, Superwhisper, Whisper / MacWhisper, Raycast / Spotlight, or meeting transcribers so speech-to-text and quick search get them right from the start.
 - **Hookless AI agents & prompts (`--format rules-md`):** drop a ready-made Markdown glossary into Cursor (`.cursor/rules/`), Windsurf, Cline, Aider, or `AGENTS.md`.
 - **Open backup & sync (`--format tsv` / `json`):** lossless portable dictionary (with `when:`/`not:` context guards), zero vendor lock-in.
 
