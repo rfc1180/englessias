@@ -59,7 +59,7 @@ User prompt (untouched): подключи к дипсику и поправь к
 How often term-lookup friction happens across **5 AI coding agents** (`1,259` full interactive sessions, `12,467` turns, zero pre-prompt lexicon):
 
 <p align="center">
-  <img src="assets/benchmark.png" alt="Real-world 5-agent audit across 1,259 full interactive sessions: 67.0% chats hit term friction, 17.5% of all prompts, 18.5 h pure term-search wait, 0.6% literal dictation rules hit" width="100%" />
+  <img src="assets/benchmark.png" alt="Real-world 5-agent audit across 1,259 full interactive sessions (12,467 turns): 67.0% chats affected, 17.5% of turns, ~51–59 h extra time with turn tail (18.5 h strict term search), ~11% total budget with cache snowball (3.5% / 281.8M tok pure search), 0.6% OS dictation rules hit" width="100%" />
 </p>
 
 What one misunderstood term costs inside a single turn (median across those `1,259` full interactive chats):
