@@ -48,7 +48,7 @@ As a result, a single short tool name (`git`, `api`, `k8s`, `pg`, `pr`) explodes
   - `-ов`/`-ев` + full RU adj cases (min stem ≥ 3): `гитовая → гит`, `бэкендовый → бэкенд`, `продовый → прод`.
   - `-ск` + full RU adj cases (min stem ≥ 4): `докерский → докер`, `питонский → питон` (protects 3-rune roots like `русский`).
   - `-н` + full RU adj cases (min stem ≥ 4): `куберной / куберного → кубер`.
-  - Diminutives `-шка/-шку/-шки/-шкой/-шек` (min stem ≥ 3): `впншка → впн`, `бдшка → бд`.
+  - Diminutives `-шка/-шку/-шки/-шкой/-шек` (min stem ≥ 3): `бдшка → бд`, `PGшка → PG`.
   - Diminutives `-ик/-ика/-ику/-иком/-ики` (min stem ≥ 4): `скриптик → скрипт`, `докерик → докер` (protects `логика`, `кубик`, `физика`, `топик`).
   - Adjectives never trigger aspect-prefix stripping (`подробный`, `бэкендовый`, `продовый` are never front-chopped).
 - **Mixed-script tokens (Latin root + native suffix):** `PRы`, `PRов`, `PGшка`, `JSом`, `TSом` split `^([a-z][a-z0-9]{1,20})([а-я]{1,8})$`; if the Cyrillic tail is a valid RU inflectional/derivational/verbal suffix (`IsRuSuffix`), the Latin root (len ≥ 2) matches strictly against exact lexicon keys while enforcing `when`/`not_when` context.

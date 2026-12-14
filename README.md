@@ -101,6 +101,27 @@ Run `englessias audit --all-turns --html` on your own history to measure your ow
 
 ---
 
+## Why literal dictionaries fail — and what `englessias` actually catches
+
+Built-in dictation replacements look for exact matches and break on the very first inflection, typo, or speech split (hence the **0.6%** hit rate). Offline in `<2 ms`, `englessias` handles all 10 layers at once:
+
+| Friction layer | How you actually type or dictate | What `englessias` does |
+| --- | --- | --- |
+| **Inflections, verbs & slang** | `гитом`, `докером`, `задеплоил`, `гитхабовских`, `репа`, `прод`, `локалка` | Strips endings strictly from the end without breaking everyday words |
+| **Mixed-script & translit** | `PRы` / `пиары`, `PRов` / `пиаров`, `JSом` / `джиэсом`, `кэш ↔ Cache`, `хром ↔ Chrome` | Links Latin and native scripts phonetically (`cloud` ≠ `Claude`) |
+| **Voice dictation splits & glues** | `Spoken ли`, `пост гре`, `вдокер` | Rejoins split terms and detaches glued prepositions |
+| **Spoken English acronyms** | `эс кью эль`, `си эл ай`, `эс эс эйч` | Rebuilds `SQL`, `CLI`, `SSH` straight from voice transcripts |
+| **Wrong keyboard layout (incl. punctuation)** | `пше`, `л8ы`, `{hjv` | Maps layout before tokenization (`git`, `k8s`, `хром`) |
+| **Context-aware homonyms** | `кэш в редисе` vs `кэш наличкой`; `пиары` in Git vs PR/marketing | Fires only in matching context; stays silent (`0` tok) on everyday speech |
+| **Inline user corrections** | `я сказал git, а написало кит`, `not redis, I meant postgres` | Suppresses the wrong term and keeps what you meant |
+| **Typos & spelling variants** | `кубернетси`, `докр`, `веб-хук` / `веб хук` / `вебхук`, `ё`/`е` | Catches 1–2 typos and any hyphen/space variant while shielding common verbs |
+| **Where to look (`--ref`)** | Any project or internal term (`--ref docs/deepseek.md`) | Attaches the file path, folder, or URL so the agent jumps straight there |
+| **Secret protection & opt-out** | API keys, tokens, passwords, emails, phones, `"don't remember"` | Drops secrets before saving; disables the lexicon for the turn on command |
+
+> Full algorithm details and custom language packs are in [`LINGUISTICS.md`](LINGUISTICS.md). Want to see how many of these hit your own chats — without changing anything yet?
+
+---
+
 ## Check your own chats in 1 prompt (Read-only, ~1 min)
 
 Paste this into **Claude Code**, **Codex CLI**, **Gemini CLI**, or any AI coding agent — read-only first, zero config edits:
