@@ -67,6 +67,13 @@ func TestFormatAuditHTMLMinimalPureStatsAndPrivacy(t *testing.T) {
 		TopRecurringTerms: []RecurringTermRecord{
 			{Term: "secret_project_word", Sessions: 5, PainSessions: 4, FrictionSec: 120},
 		},
+		ShortUtteranceSample: []RecurringPhraseRecord{
+			{Phrase: "private_sample_directive", Sessions: 2},
+		},
+		ControlLanguageCues: []RecurringPhraseRecord{
+			{Phrase: "private_control_cue_secret", Sessions: 4},
+			{Phrase: "another_private_cue", Sessions: 3},
+		},
 		TopFrictionSessions: []FrictionSessionRecord{
 			{
 				Date:          "2026-12-14",
@@ -84,6 +91,9 @@ func TestFormatAuditHTMLMinimalPureStatsAndPrivacy(t *testing.T) {
 		// Pure stats only: NEVER leak personal words, raw prompts, session IDs, or external URLs!
 		for _, forbidden := range []string{
 			"secret_project_word",
+			"private_sample_directive",
+			"private_control_cue_secret",
+			"another_private_cue",
 			"raw-secret-session-uuid",
 			"private client prompt text",
 			"<script>alert(1)</script>",
@@ -95,7 +105,7 @@ func TestFormatAuditHTMLMinimalPureStatsAndPrivacy(t *testing.T) {
 				t.Fatalf("HTML (redact=%v) must not contain %q", redact, forbidden)
 			}
 		}
-		for _, want := range []string{"englessias", "55", "2.0", "140", "12.4", "grep / text", "28 s"} {
+		for _, want := range []string{"englessias", "55", "2.0", "140", "12.4", "grep / text", "28 s", "Control language cues"} {
 			if !strings.Contains(out, want) {
 				t.Fatalf("HTML (redact=%v) missing expected stat %q", redact, want)
 			}

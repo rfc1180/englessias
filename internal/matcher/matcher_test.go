@@ -1009,3 +1009,63 @@ func Test13_FalsePositiveRegressionsTypoSplitPrefixAndPaths(t *testing.T) {
 		}
 	}
 }
+
+func Test14_EverydayRuTypoShieldAndSoftSignAdjNotWhen(t *testing.T) {
+	// 1. Demo lexicon must emit 0 hints on sports prompts mentioning "футбольном" / "аут",
+	// while still matching Auth on genuine auth prompts.
+	demoEntries := lexicon.ParseTSV(lexicon.DemoTSV(), "demo")
+	mDemo := matcher.New(demoEntries, []string{"ru", "en"})
+	for _, neg := range []string{
+		"на футбольном матче",
+		"на футбольном матче судья зафиксировал аут",
+		"футбольный мяч ушел в аут",
+		"погода сегодня отличная и вкусный салат",
+	} {
+		if hits := mDemo.MatchPrompt(neg, 5); len(hits) != 0 {
+			t.Errorf("demo lexicon false positive on %q: expected 0 hits, got %+v", neg, hits)
+		}
+	}
+	if !containsStr(hitTerms(mDemo, "проверь оус токен и доступ"), "Auth") {
+		t.Errorf("expected Auth on auth context prompt")
+	}
+
+	// 2. Soft-sign derivational adjective ("футбольном" -> "футбол") must satisfy not_when:футбол
+	// even when an entry has ONLY not_when (no when guard).
+	mNotOnly := matcher.New([]lexicon.TermEntry{
+		{Term: "AuthNotOnly", Meaning: "Auth layer", Aliases: []string{"аут"}, NotWhen: []string{"футбол", "теннис"}},
+	}, []string{"ru", "en"})
+	for _, neg := range []string{
+		"на футбольном матче зафиксирован аут",
+		"футбольный аут у боковой линии",
+	} {
+		if hits := mNotOnly.MatchPrompt(neg, 5); len(hits) != 0 {
+			t.Errorf("soft-sign adjective not_when failed on %q: got %+v", neg, hits)
+		}
+	}
+
+	// 3. Everyday Russian words ("билет", "салат", "погода", "дорога", "письмо", "город", "страна")
+	// must NOT fuzzy-match distance-1 5+ letter aliases (e.g. "билет" vs "бикет").
+	mShield := matcher.New([]lexicon.TermEntry{
+		{Term: "BiketHost", Meaning: "Synthetic cloud host", Aliases: []string{"бикет"}},
+		{Term: "SalakTool", Meaning: "Synthetic tool A", Aliases: []string{"салак"}},
+		{Term: "PogobaApp", Meaning: "Synthetic tool B", Aliases: []string{"погоба"}},
+		{Term: "DorobaApp", Meaning: "Synthetic tool C", Aliases: []string{"дороба"}},
+		{Term: "GorobApp", Meaning: "Synthetic tool D", Aliases: []string{"гороб"}},
+	}, []string{"ru", "en"})
+	for _, neg := range []string{
+		"купи билет на поезд",
+		"взял билеты на вокзале",
+		"оплатил билетом и чеком",
+		"сделай салат к обеду",
+		"хорошая погода за окном",
+		"длинная дорога домой",
+		"красивый город у моря",
+	} {
+		if hits := mShield.MatchPrompt(neg, 5); len(hits) != 0 {
+			t.Errorf("everyday RU typo-shield false positive on %q: expected 0 hits, got %+v", neg, hits)
+		}
+	}
+	if !containsStr(hitTerms(mShield, "проверь хост бикет"), "BiketHost") {
+		t.Errorf("exact mention of synthetic alias 'бикет' should still match BiketHost")
+	}
+}

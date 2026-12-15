@@ -5,10 +5,13 @@ All notable changes to `englessias` are documented here.
 ## [Unreleased]
 
 ### Added
-- **Multi-Wave Pyramid Discovery (`audit --full`, `--uncovered`, `scan`):**
+- **Multi-Wave Pyramid Discovery (`audit --full`, `--uncovered`, `--control-cues`, `--sample-utterances`, `scan`):**
   - Added full-corpus scanning (`--full` / `--limit 0`), residual gap filtering (`--uncovered` + `coverage_stats`), and checkpointed incremental `englessias scan` (`scan_state.json`, read-only by default, `--advance` / `--save-checkpoint` to persist).
-  - Expanded discovery to 6 orthogonal streams: `top_recurring_terms`, `top_recurring_acronyms`, `top_recurring_phrases`, `top_short_utterances`, `detected_corrections`, and `recurring_search_targets` (with `needs_ref` / `[needs --ref]` flagging known terms lacking a `--ref` pointer).
+  - Expanded discovery to 7 orthogonal streams: `top_recurring_terms`, `top_recurring_acronyms`, `top_recurring_phrases`, `top_short_utterances`, `control_language_cues` (via `--control-cues`, with sentence/line-level verbatim boilerplate suppression across multi-session long turns), `detected_corrections`, and `recurring_search_targets` (with `needs_ref` / `[needs --ref]` flagging known terms lacking a `--ref` pointer), plus `--sample-utterances N` short-utterance pooling.
   - Filtered `"preposition + already-covered-term"` 2-grams under `--uncovered` to keep residual phrase discovery clean.
+- **Offline Diagnostics & Telemetry Hygiene (`doctor --check-refs --check-guards`, `impact`):**
+  - Added `englessias doctor --check-refs` (offline local `--ref` path verification) and `--check-guards` (automatic linter for `self_word_in_when`, `same_stem_in_not_when`, and `unguarded_short_alias` footguns).
+  - Added noisy and stale lexicon hygiene diagnostics to `englessias impact`.
 - **Stateless verification gate (`verify`):**
   - Added `englessias verify` for zero-side-effect positive, negative (`-`), and forbidden (`!Term`) regression checks against the active lexicon.
 - **Typed entries (`--kind term|phrase|ref`) & clean `vocab-txt` export:**
@@ -16,7 +19,9 @@ All notable changes to `englessias` are documented here.
 
 ### Fixed
 - **Short (`<= 4`-rune) alias `when:` guard enforcement (`internal/matcher`):**
-  - Enforced explicit `when:` context guards consistently across all `<= 4`-rune aliases (including 4-char Russian vowel-ending aliases stemming to 3-char roots), preventing guarded short aliases from bypassing `when:` while keeping unambiguous long aliases unaffected; bumped binary cache format to v5.
+  - Enforced explicit `when:` context guards consistently across all `<= 4`-rune aliases (including 4-char Russian vowel-ending aliases stemming to 3-char roots), preventing guarded short aliases from bypassing `when:` while keeping unambiguous long aliases unaffected; bumped binary cache format to v6.
+- **Everyday Russian typo-shield & `-ьн-` derivational adjective stemming (`internal/linguistics`, `internal/lexicon`):**
+  - Added `-ьн-` derivational adjective stemming (`футбольном` → `футбол`) so `not_when` context guards reliably match soft-sign adjectives, tightened demo `Auth` context guards, and expanded the generic everyday Russian stop-word shield against distance-1 typo false positives.
 
 ## [0.4.1] - 2026-12-14
 

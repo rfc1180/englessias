@@ -368,11 +368,26 @@ func cmdStatus(args []string, stdout io.Writer) error {
 }
 
 func cmdDoctor(args []string, stdout io.Writer) error {
-	var asJSON bool
-	if _, err := parseFlags("doctor", args, stdout, 0, "", func(fs *flag.FlagSet) { fs.BoolVar(&asJSON, "json", false, "Output JSON.") }); err != nil {
+	var asJSON, checkRefs, checkGuards bool
+	var lexiconPath string
+	if _, err := parseFlags("doctor", args, stdout, 0, "", func(fs *flag.FlagSet) {
+		fs.BoolVar(&checkRefs, "check-refs", false, "Verify local lexicon --ref paths on disk (offline; skips remote URLs).")
+		fs.BoolVar(&checkGuards, "check-guards", false, "Lint lexicon when/not_when guards and unguarded short aliases (offline).")
+		fs.StringVar(&lexiconPath, "lexicon", "", "Optional lexicon file (.json/.tsv/.csv/.md) for --check-refs/--check-guards (defaults to active lexicon).")
+		fs.BoolVar(&asJSON, "json", false, "Output JSON.")
+	}); err != nil {
 		return err
 	}
-	info := audit.RunDoctor("")
+	if strings.TrimSpace(lexiconPath) != "" {
+		if _, err := lexicon.ParseFile(config.ExpandHome(lexiconPath)); err != nil {
+			return fmt.Errorf("failed reading lexicon %s: %w", lexiconPath, err)
+		}
+	}
+	info := audit.RunDoctorWithOptions(audit.DoctorOptions{
+		CheckRefs:   checkRefs,
+		CheckGuards: checkGuards,
+		LexiconPath: lexiconPath,
+	})
 	if asJSON {
 		return writeJSON(stdout, info)
 	}
@@ -382,6 +397,56 @@ func cmdDoctor(args []string, stdout io.Writer) error {
 		condStr(info.Lexicon.Valid, "", " [CORRUPT]"), info.HistorySources.Configured, info.HistorySources.TotalMatchedFiles,
 		condStr(info.ZstdAvailable, "available", "not installed (.jsonl.zst skipped)"),
 		condStr(info.AllowInlineMemory, "enabled", "disabled (opt-in)"))
+	if rc := info.RefCheck; rc != nil {
+		switch {
+		case rc.BrokenCount > 0:
+			fmt.Fprintf(stdout, "Ref check:       %d broken of %d checked (%d local valid, %d remote skipped)\n",
+				rc.BrokenCount, rc.Checked, rc.LocalValid, rc.RemoteSkipped)
+			fmt.Fprintln(stdout, "\nBroken --ref paths:")
+			for _, b := range rc.Broken {
+				fmt.Fprintf(stdout, "  - %s: %s [%s]\n", b.Term, b.Ref, b.Reason)
+			}
+		case rc.LocalValid > 0:
+			remoteNote := ""
+			if rc.RemoteSkipped > 0 {
+				remoteNote = fmt.Sprintf(" (%d remote skipped)", rc.RemoteSkipped)
+			}
+			fmt.Fprintf(stdout, "Ref check:       All %d local --ref paths valid%s\n", rc.LocalValid, remoteNote)
+		case rc.RemoteSkipped > 0:
+			fmt.Fprintf(stdout, "Ref check:       0 local --ref paths (%d remote skipped)\n", rc.RemoteSkipped)
+		default:
+			fmt.Fprintln(stdout, "Ref check:       0 --ref paths found in lexicon")
+		}
+	}
+	if gc := info.GuardCheck; gc != nil {
+		if gc.IssuesCount == 0 {
+			fmt.Fprintf(stdout, "Guard check:     All %d entries passed guard lint\n", gc.EntriesChecked)
+		} else {
+			fmt.Fprintf(stdout, "Guard check:     %d issue(s) across %d entries\n", gc.IssuesCount, gc.EntriesChecked)
+			kindOrder := []struct {
+				kind  string
+				label string
+			}{
+				{"self_word_in_when", "Self-triggering when: guards (self_word_in_when)"},
+				{"same_stem_in_not_when", "Self-blocking not_when: guards (same_stem_in_not_when)"},
+				{"unguarded_short_alias", "Unguarded short aliases <=3 runes (unguarded_short_alias)"},
+			}
+			byKind := make(map[string][]audit.GuardIssueRecord, 3)
+			for _, iss := range gc.Issues {
+				byKind[iss.Kind] = append(byKind[iss.Kind], iss)
+			}
+			for _, grp := range kindOrder {
+				items := byKind[grp.kind]
+				if len(items) == 0 {
+					continue
+				}
+				fmt.Fprintf(stdout, "\n%s (%d):\n", grp.label, len(items))
+				for _, iss := range items {
+					fmt.Fprintf(stdout, "  - %s [%s]: %s\n", iss.Term, iss.Alias, iss.Message)
+				}
+			}
+		}
+	}
 	if len(info.Warnings) > 0 {
 		fmt.Fprintln(stdout, "\nWarnings:")
 		for _, w := range info.Warnings {
@@ -588,16 +653,18 @@ func normalizeOptionalHTMLFlag(args []string, defaultName string) []string {
 
 func cmdAudit(args []string, stdout io.Writer) error {
 	var sources multiFlag
-	var limit, days, top int
+	var limit, days, top, sampleUtterances int
 	var htmlPath, lexiconPath string
-	var full, sinceCheckpoint, saveCheckpoint, saveBaseline, markdown, redact, allTurns, uncovered, verbose, asJSON bool
+	var full, sinceCheckpoint, saveCheckpoint, saveBaseline, markdown, redact, allTurns, uncovered, controlCues, verbose, asJSON bool
 	fs, err := parseFlags("audit", normalizeOptionalHTMLFlag(args, "englessias-audit.html"), stdout, 0, "", func(fs *flag.FlagSet) {
 		fs.Var(&sources, "source", "Transcript glob pattern (.jsonl/.jsonl.gz/.jsonl.zst/.json/.md; repeatable; defaults to config history_sources).")
 		fs.IntVar(&limit, "limit", 80, "Max recent transcripts to scan (0 = all discovered live sessions).")
 		fs.BoolVar(&full, "full", false, "Scan all discovered live sessions without truncating.")
 		fs.IntVar(&days, "days", 0, "Only scan transcripts modified within the last N days.")
 		fs.IntVar(&top, "top", 10, "Max top items to display/return (up to 300; 0 = up to 150 in JSON).")
-		fs.BoolVar(&uncovered, "uncovered", false, "Filter out terms, acronyms, phrases, utterances, and ref-backed targets already covered by the lexicon.")
+		fs.IntVar(&sampleUtterances, "sample-utterances", 0, "Include up to N clean normalized short user utterances (1-8 words, freq >= 1; cap 600) for semantic clustering.")
+		fs.BoolVar(&controlCues, "control-cues", false, "Extract recurring control-language clauses and single-word behavioral directives from live user turns.")
+		fs.BoolVar(&uncovered, "uncovered", false, "Filter out terms, acronyms, phrases, utterances, control cues, and ref-backed targets already covered by the lexicon.")
 		fs.StringVar(&lexiconPath, "lexicon", "", "Optional lexicon file (.json/.tsv/.csv/.md) for --uncovered and coverage_stats (defaults to active lexicon).")
 		fs.BoolVar(&sinceCheckpoint, "since-checkpoint", false, "Only scan transcripts newer than scan_state.json.")
 		fs.BoolVar(&saveCheckpoint, "save-checkpoint", false, "Update scan_state.json checkpoint after scanning.")
@@ -629,21 +696,22 @@ func cmdAudit(args []string, stdout io.Writer) error {
 	if limitSet && limit <= 0 {
 		full = true
 	}
-	topSessions, topTerms := top, 25
+	topSessions, topTerms, displayTop := top, 0, 25
 	if topSet {
 		if top <= 0 {
-			topSessions, topTerms = 150, 150
+			topSessions, topTerms, displayTop = 150, 150, 150
 		} else {
 			clamped := min(top, 300)
-			topSessions, topTerms = clamped, clamped
+			topSessions, topTerms, displayTop = clamped, clamped, clamped
 		}
 	}
 	cfg, _ := config.Load("", false)
 	rep := audit.RunAudit(audit.AuditOptions{
-		Limit: limit, Full: full, SaveBaseline: saveBaseline,
+		Limit: limit, Full: full, ControlCues: controlCues, SaveBaseline: saveBaseline,
 		SinceCheckpoint: sinceCheckpoint, SaveCheckpoint: saveCheckpoint,
 		Sources: toSourceSpecs(sources), Days: days,
 		TopSessions: topSessions, TopTerms: topTerms,
+		SampleUtterances: sampleUtterances,
 		Redact: redact, AllTurns: allTurns,
 		Uncovered: uncovered, LexiconPath: lexiconPath,
 	})
@@ -659,23 +727,25 @@ func cmdAudit(args []string, stdout io.Writer) error {
 	case markdown:
 		fmt.Fprint(stdout, audit.FormatAuditMarkdown(rep, redact))
 	default:
-		fmt.Fprintln(stdout, formatAuditHuman(rep, redact, verbose, len(sources) > 0 || len(cfg.HistorySources) > 0, topTerms))
+		fmt.Fprintln(stdout, formatAuditHuman(rep, redact, verbose, len(sources) > 0 || len(cfg.HistorySources) > 0, displayTop))
 	}
 	return nil
 }
 
 func cmdScan(args []string, stdout io.Writer) error {
 	var sources multiFlag
-	var limit, days, top int
+	var limit, days, top, sampleUtterances int
 	var htmlPath, lexiconPath string
-	var full, advance, saveCheckpoint, markdown, redact, allTurns, uncovered, verbose, asJSON bool
+	var full, advance, saveCheckpoint, markdown, redact, allTurns, uncovered, controlCues, verbose, asJSON bool
 	fs, err := parseFlags("scan", normalizeOptionalHTMLFlag(args, "englessias-scan.html"), stdout, 0, "", func(fs *flag.FlagSet) {
 		fs.Var(&sources, "source", "Transcript glob pattern (repeatable; defaults to config history_sources).")
 		fs.IntVar(&limit, "limit", 0, "Max recent new transcripts to scan (0 = all new live sessions).")
 		fs.BoolVar(&full, "full", false, "Scan all discovered new live sessions without truncating.")
 		fs.IntVar(&days, "days", 0, "Fallback window in days when no prior scan_state.json exists.")
 		fs.IntVar(&top, "top", 25, "Max top items per discovery section (up to 300; 0 = up to 150).")
-		fs.BoolVar(&uncovered, "uncovered", false, "Filter out terms, acronyms, phrases, utterances, and ref-backed targets already covered by the lexicon.")
+		fs.IntVar(&sampleUtterances, "sample-utterances", 0, "Include up to N clean normalized short user utterances (1-8 words, freq >= 1; cap 600) for semantic clustering.")
+		fs.BoolVar(&controlCues, "control-cues", false, "Extract recurring control-language clauses and single-word behavioral directives from live user turns.")
+		fs.BoolVar(&uncovered, "uncovered", false, "Filter out terms, acronyms, phrases, utterances, control cues, and ref-backed targets already covered by the lexicon.")
 		fs.StringVar(&lexiconPath, "lexicon", "", "Optional lexicon file (.json/.tsv/.csv/.md) for --uncovered and coverage_stats (defaults to active lexicon).")
 		fs.BoolVar(&advance, "advance", false, "Save updated checkpoint to scan_state.json (read-only by default).")
 		fs.BoolVar(&saveCheckpoint, "save-checkpoint", false, "Alias for --advance: save updated checkpoint to scan_state.json.")
@@ -694,27 +764,34 @@ func cmdScan(args []string, stdout io.Writer) error {
 			return fmt.Errorf("failed reading lexicon %s: %w", lexiconPath, err)
 		}
 	}
-	limitSet := false
+	limitSet, topSet := false, false
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "limit" {
 			limitSet = true
+		}
+		if f.Name == "top" {
+			topSet = true
 		}
 	})
 	if !limitSet || limit <= 0 {
 		full = true
 	}
-	topItems := 25
-	if top <= 0 {
-		topItems = 150
-	} else {
-		topItems = min(top, 300)
+	topItems, topTerms := 25, 0
+	if topSet {
+		if top <= 0 {
+			topItems, topTerms = 150, 150
+		} else {
+			clamped := min(top, 300)
+			topItems, topTerms = clamped, clamped
+		}
 	}
 	cfg, _ := config.Load("", false)
 	rep := audit.RunAudit(audit.AuditOptions{
-		Limit: limit, Full: full,
+		Limit: limit, Full: full, ControlCues: controlCues,
 		SinceCheckpoint: true, SaveCheckpoint: advance || saveCheckpoint,
 		Sources: toSourceSpecs(sources), Days: days,
-		TopSessions: topItems, TopTerms: topItems,
+		TopSessions: topItems, TopTerms: topTerms,
+		SampleUtterances: sampleUtterances,
 		Redact: redact, AllTurns: allTurns,
 		Uncovered: uncovered, LexiconPath: lexiconPath,
 	})
@@ -887,6 +964,14 @@ func formatAuditHuman(rep audit.AuditReport, redact, verbose, hasSources bool, t
 		lines = append(lines, "", "Top short utterances")
 		lines = append(lines, recurringPhraseTable(rep.TopShortUtterances, min(top, 12), verbose, redact)...)
 	}
+	if !redact && len(rep.ShortUtteranceSample) > 0 {
+		lines = append(lines, "", fmt.Sprintf("Short utterance sample (%d)", len(rep.ShortUtteranceSample)))
+		lines = append(lines, recurringPhraseTable(rep.ShortUtteranceSample, min(len(rep.ShortUtteranceSample), 20), false, redact)...)
+	}
+	if !redact && len(rep.ControlLanguageCues) > 0 {
+		lines = append(lines, "", fmt.Sprintf("Control language cues (%d)", len(rep.ControlLanguageCues)))
+		lines = append(lines, recurringPhraseTable(rep.ControlLanguageCues, min(len(rep.ControlLanguageCues), 25), verbose, redact)...)
+	}
 	if verbose && len(rep.DetectedCorrections) > 0 {
 		lines = append(lines, "", "Detected user corrections")
 		lines = append(lines, correctionTable(rep.DetectedCorrections, 10, redact)...)
@@ -993,6 +1078,9 @@ func formatScanHuman(rep audit.AuditReport, redact, verbose, hasSources bool, to
 		{"Detected corrections", fmt.Sprintf("%d", len(rep.DetectedCorrections))},
 		{"Recurring search targets", fmt.Sprintf("%d", len(rep.RecurringSearchTargets))},
 	}
+	if len(rep.ControlLanguageCues) > 0 {
+		rows = append(rows, []string{"Control language cues", fmt.Sprintf("%d", len(rep.ControlLanguageCues))})
+	}
 	if rep.CoverageStats != nil {
 		cs := rep.CoverageStats
 		rows = append(rows, []string{"Lexicon coverage", fmt.Sprintf("%d/%d terms (%d entries)", cs.TermsCovered, cs.TermsCovered+cs.TermsUncovered, cs.LexiconEntries)})
@@ -1017,6 +1105,14 @@ func formatScanHuman(rep audit.AuditReport, redact, verbose, hasSources bool, to
 	if len(rep.TopShortUtterances) > 0 {
 		lines = append(lines, "", "New short utterances")
 		lines = append(lines, recurringPhraseTable(rep.TopShortUtterances, min(top, 12), verbose, redact)...)
+	}
+	if !redact && len(rep.ShortUtteranceSample) > 0 {
+		lines = append(lines, "", fmt.Sprintf("Short utterance sample (%d)", len(rep.ShortUtteranceSample)))
+		lines = append(lines, recurringPhraseTable(rep.ShortUtteranceSample, min(len(rep.ShortUtteranceSample), 20), false, redact)...)
+	}
+	if !redact && len(rep.ControlLanguageCues) > 0 {
+		lines = append(lines, "", fmt.Sprintf("Control language cues (%d)", len(rep.ControlLanguageCues)))
+		lines = append(lines, recurringPhraseTable(rep.ControlLanguageCues, min(len(rep.ControlLanguageCues), 25), verbose, redact)...)
 	}
 	if len(rep.DetectedCorrections) > 0 {
 		lines = append(lines, "", "Detected user corrections")
@@ -1113,6 +1209,30 @@ func formatImpactHuman(rep audit.ImpactReport, verbose bool) string {
 			lines = append(lines, audit.RenderTable([]string{"Word", "Hits", "Triggers"}, hRows, []string{"l", "r", "l"}, []int{18, 6, 18}, true)...)
 		} else {
 			lines = append(lines, audit.RenderTable([]string{"Word", "Hits"}, hRows, []string{"l", "r"}, []int{18, 6}, true)...)
+		}
+	}
+	if len(rep.NoisyTerms) > 0 || rep.StaleTermsCount > 0 {
+		lines = append(lines, "", "Lexicon hygiene")
+		if len(rep.NoisyTerms) > 0 {
+			var nRows [][]string
+			for _, nt := range rep.NoisyTerms[:min(8, len(rep.NoisyTerms))] {
+				nRows = append(nRows, []string{
+					audit.TruncateRunes(nt.Term, 24),
+					fmt.Sprintf("%d", nt.Hits),
+					fmt.Sprintf("%.1f%%", nt.SharePct),
+					condStr(nt.Guarded, "yes", "no"),
+					nt.Reason,
+				})
+			}
+			lines = append(lines, audit.RenderTable([]string{"Noisy word", "Hits", "Share", "Guarded", "Reason"}, nRows, []string{"l", "r", "r", "l", "l"}, []int{16, 5, 6, 7, 18}, true)...)
+		}
+		if rep.StaleTermsCount > 0 {
+			staleLine := fmt.Sprintf("Stale terms (0 hits in last %d days): %d", obs.WindowDays, rep.StaleTermsCount)
+			if len(rep.StaleTermsSample) > 0 {
+				shown := rep.StaleTermsSample[:min(8, len(rep.StaleTermsSample))]
+				staleLine += " [" + strings.Join(shown, ", ") + condStr(rep.StaleTermsCount > len(shown), ", ...", "") + "]"
+			}
+			lines = append(lines, staleLine)
 		}
 	}
 	if verbose && len(ba.NewCandidateTerms) > 0 {

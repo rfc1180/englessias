@@ -493,7 +493,9 @@ func anonSessionID(sessionID string) string {
 // AuditOptions configures RunAudit.
 type AuditOptions struct {
 	Limit, Days, TopSessions, TopTerms int
+	SampleUtterances                   int
 	Full                               bool
+	ControlCues                        bool
 	SinceCheckpoint, SaveCheckpoint    bool
 	SaveBaseline, Redact, AllTurns     bool
 	Uncovered                          bool
@@ -571,6 +573,8 @@ type AuditReport struct {
 	TopRecurringAcronyms      []RecurringTermRecord   `json:"top_recurring_acronyms,omitempty"`
 	TopRecurringPhrases       []RecurringPhraseRecord `json:"top_recurring_phrases,omitempty"`
 	TopShortUtterances        []RecurringPhraseRecord `json:"top_short_utterances,omitempty"`
+	ShortUtteranceSample      []RecurringPhraseRecord `json:"short_utterance_sample,omitempty"`
+	ControlLanguageCues       []RecurringPhraseRecord `json:"control_language_cues,omitempty"`
 	DetectedCorrections       []CorrectionRecord      `json:"detected_corrections,omitempty"`
 	RecurringSearchTargets    []SearchTargetRecord    `json:"recurring_search_targets,omitempty"`
 	CoverageStats             *CoverageStats          `json:"coverage_stats,omitempty"`
@@ -635,6 +639,9 @@ func RunAudit(opts AuditOptions) AuditReport {
 		effectiveLimit = maxFullCorpusFiles
 	}
 	opts.TopSessions = max(0, opts.TopSessions)
+	sampleLimit := min(max(0, opts.SampleUtterances), maxSampleUtterances)
+	collectSample := sampleLimit > 0 && !opts.Redact
+	collectControlCues := opts.ControlCues && !opts.Redact
 	sinceTS := opts.SinceTS
 	strictSince := false
 	var checkpointSinceTS float64
@@ -670,12 +677,18 @@ func RunAudit(opts AuditOptions) AuditReport {
 		calls int
 		kinds map[string]int
 	}
+	type deferredSegment struct {
+		segHash     uint64
+		phrases     map[string]bool
+		controlCues map[string]bool
+	}
 	type deferredLongTurn struct {
-		key            string
-		sessNum        int
-		phrases        map[string]bool
-		phraseExamples map[string]string
-		corrections    []rawCorrectionMatch
+		key                string
+		sessNum            int
+		segments           []deferredSegment
+		phraseExamples     map[string]string
+		controlCueExamples map[string]string
+		corrections        []rawCorrectionMatch
 	}
 	type sessionAnalysis struct {
 		app                 string
@@ -688,12 +701,15 @@ func RunAudit(opts AuditOptions) AuditReport {
 		acronymPain         map[string]bool
 		phrases             map[string]bool
 		utterances          map[string]bool
+		sampleUtterances    map[string]bool
+		controlCues         map[string]bool
 		termAnyExamples     map[string]string
 		termPainExamples    map[string]string
 		acronymAnyExamples  map[string]string
 		acronymPainExamples map[string]string
 		phraseExamples      map[string]string
 		utteranceExamples   map[string]string
+		controlCueExamples  map[string]string
 		corrections         []rawCorrectionMatch
 		longTurns           []deferredLongTurn
 		targets             map[string]*targetSessStats
@@ -775,8 +791,19 @@ func RunAudit(opts AuditOptions) AuditReport {
 	phraseExamples := make(map[string][]string)
 	utteranceSessSet := make(map[string]map[int]bool)
 	utteranceExamples := make(map[string][]string)
+	var sampleUtteranceSessSet map[string]map[int]bool
+	if collectSample {
+		sampleUtteranceSessSet = make(map[string]map[int]bool)
+	}
+	var controlCueSessSet map[string]map[int]bool
+	var controlCueExamples map[string][]string
+	if collectControlCues {
+		controlCueSessSet = make(map[string]map[int]bool)
+		controlCueExamples = make(map[string][]string)
+	}
 	var rawCorrections []rawCorrectionMatch
 	templateKeySess := make(map[string]map[int]bool)
+	boilerplateLineSess := make(map[uint64]map[int]bool)
 	var deferredLongTurns []deferredLongTurn
 	targetSessSet := make(map[string]map[int]bool)
 	targetCalls := make(map[string]int)
@@ -792,6 +819,12 @@ func RunAudit(opts AuditOptions) AuditReport {
 			m[tok] = make(map[int]bool, 2)
 		}
 		m[tok][sid] = true
+	}
+	markSessHash := func(m map[uint64]map[int]bool, h uint64, sid int) {
+		if m[h] == nil {
+			m[h] = make(map[int]bool, 2)
+		}
+		m[h][sid] = true
 	}
 	type dailyBucket struct {
 		sessions, frictionSessions int
@@ -816,6 +849,9 @@ func RunAudit(opts AuditOptions) AuditReport {
 			clarifTokens:    make(map[string]bool),
 			hasHookCtx:      len(chat.HookInjectedTerms) > 0,
 		}
+		if collectControlCues {
+			sa.controlCues = make(map[string]bool)
+		}
 		if !opts.Redact {
 			sa.termAnyExamples = make(map[string]string)
 			sa.termPainExamples = make(map[string]string)
@@ -823,6 +859,9 @@ func RunAudit(opts AuditOptions) AuditReport {
 			sa.acronymPainExamples = make(map[string]string)
 			sa.phraseExamples = make(map[string]string)
 			sa.utteranceExamples = make(map[string]string)
+			if collectControlCues {
+				sa.controlCueExamples = make(map[string]string)
+			}
 		}
 
 		turns := chat.Turns
@@ -884,7 +923,7 @@ func RunAudit(opts AuditOptions) AuditReport {
 				p := getPrep()
 				if !isInstructionTemplatePrompt(p.norm) {
 					tKey := templatePromptKey(p)
-					phrases := extractUserPhrasesFromRedacted(redacted)
+					isLongTurn := tKey != "" || len(p.runes) >= boilerplateTurnMinRunes
 					turnTS := chatTS
 					if t.HasStartTS && t.StartTS > 0 {
 						turnTS = t.StartTS
@@ -894,24 +933,66 @@ func RunAudit(opts AuditOptions) AuditReport {
 						turnDate = time.Unix(int64(turnTS), 0).UTC().Format("2006-01-02")
 					}
 					corr := extractCorrectionMatchesPrepared(p, turnDate, app, chat.SessionID, turnTS, opts.Redact)
-					if tKey != "" {
-						// Defer long turns (>=180 runes) so repeated pasted templates (>=4 sessions) are suppressed.
-						var ltEx map[string]string
-						if !opts.Redact && len(phrases) > 0 {
-							ltEx = make(map[string]string, len(phrases))
-							for ph := range phrases {
-								if snip := extractContextSnippetPrepared(p, ph, 70); snip != "" {
-									ltEx[ph] = snip
+					if isLongTurn {
+						// Defer long turns (>=120 runes) so both repeated pasted whole prompts (>=180 runes, >=4 sessions)
+						// and repeated verbatim lines/sentences (>=24 runes, >=4 sessions) are suppressed cleanly.
+						cleaned := cleanRedactedForClauses(redacted)
+						segs := splitBoilerplateSegments(cleaned)
+						var perSegCues []map[string]bool
+						if collectControlCues && len(segs) > 0 {
+							perSegCues = extractControlCuesBySegments(redacted, segs)
+						}
+						var deferredSegs []deferredSegment
+						var ltEx, ltCtrlEx map[string]string
+						phraseWordsSeen := 0
+						for i, seg := range segs {
+							segPhrases := extractUserPhrasesFromCleanedSegment(seg.text, &phraseWordsSeen)
+							var segCues map[string]bool
+							if i < len(perSegCues) {
+								segCues = perSegCues[i]
+							}
+							if seg.segHash == 0 && len(segPhrases) == 0 && len(segCues) == 0 {
+								continue
+							}
+							deferredSegs = append(deferredSegs, deferredSegment{
+								segHash:     seg.segHash,
+								phrases:     segPhrases,
+								controlCues: segCues,
+							})
+							if !opts.Redact && len(segPhrases) > 0 {
+								if ltEx == nil {
+									ltEx = make(map[string]string, len(segPhrases))
+								}
+								for ph := range segPhrases {
+									if _, exists := ltEx[ph]; !exists {
+										if snip := extractContextSnippetPrepared(p, ph, 70); snip != "" {
+											ltEx[ph] = snip
+										}
+									}
+								}
+							}
+							if !opts.Redact && len(segCues) > 0 {
+								if ltCtrlEx == nil {
+									ltCtrlEx = make(map[string]string, len(segCues))
+								}
+								for cc := range segCues {
+									if _, exists := ltCtrlEx[cc]; !exists {
+										if snip := extractContextSnippetPrepared(p, cc, 70); snip != "" {
+											ltCtrlEx[cc] = snip
+										}
+									}
 								}
 							}
 						}
 						sa.longTurns = append(sa.longTurns, deferredLongTurn{
-							key:            tKey,
-							phrases:        phrases,
-							phraseExamples: ltEx,
-							corrections:    corr,
+							key:                tKey,
+							segments:           deferredSegs,
+							phraseExamples:     ltEx,
+							controlCueExamples: ltCtrlEx,
+							corrections:        corr,
 						})
 					} else {
+						phrases := extractUserPhrasesFromRedacted(redacted)
 						for ph := range phrases {
 							sa.phrases[ph] = true
 							if !opts.Redact {
@@ -922,6 +1003,23 @@ func RunAudit(opts AuditOptions) AuditReport {
 								}
 							}
 						}
+						if collectControlCues {
+							for cc := range extractControlCuesFromRedacted(redacted) {
+								sa.controlCues[cc] = true
+								if !opts.Redact {
+									if _, exists := sa.controlCueExamples[cc]; !exists {
+										if snip := extractContextSnippetPrepared(p, cc, 70); snip != "" {
+											sa.controlCueExamples[cc] = snip
+										}
+									}
+								}
+							}
+						}
+						if len(corr) > 0 {
+							sa.corrections = append(sa.corrections, corr...)
+						}
+					}
+					if tKey == "" {
 						if utts := extractShortUtterancesFromRedacted(redacted); len(utts) > 0 {
 							var uttEx string
 							if !opts.Redact && p.cleaned != "" && !strings.Contains(p.cleaned, "<REDACTED:") && !privacy.ContainsSensitiveData(p.cleaned) {
@@ -936,8 +1034,13 @@ func RunAudit(opts AuditOptions) AuditReport {
 								}
 							}
 						}
-						if len(corr) > 0 {
-							sa.corrections = append(sa.corrections, corr...)
+						if collectSample && !strings.Contains(t.UserText, "```") {
+							if su := extractShortUtterancePoolFromRedacted(redacted); su != "" {
+								if sa.sampleUtterances == nil {
+									sa.sampleUtterances = make(map[string]bool, 4)
+								}
+								sa.sampleUtterances[su] = true
+							}
 						}
 					}
 				}
@@ -1179,11 +1282,31 @@ func RunAudit(opts AuditOptions) AuditReport {
 		for u, snip := range sa.utteranceExamples {
 			appendExample(utteranceExamples, u, snip)
 		}
+		if collectSample {
+			for u := range sa.sampleUtterances {
+				markSess(sampleUtteranceSessSet, u, sessNum)
+			}
+		}
+		if collectControlCues {
+			for cc := range sa.controlCues {
+				markSess(controlCueSessSet, cc, sessNum)
+			}
+			for cc, snip := range sa.controlCueExamples {
+				appendExample(controlCueExamples, cc, snip)
+			}
+		}
 		if len(sa.corrections) > 0 {
 			rawCorrections = append(rawCorrections, sa.corrections...)
 		}
 		for _, lt := range sa.longTurns {
-			markSess(templateKeySess, lt.key, sessNum)
+			if lt.key != "" {
+				markSess(templateKeySess, lt.key, sessNum)
+			}
+			for _, seg := range lt.segments {
+				if seg.segHash != 0 {
+					markSessHash(boilerplateLineSess, seg.segHash, sessNum)
+				}
+			}
 			lt.sessNum = sessNum
 			deferredLongTurns = append(deferredLongTurns, lt)
 		}
@@ -1495,14 +1618,27 @@ func RunAudit(opts AuditOptions) AuditReport {
 	rep.TopFrictionSessions = frictionRecords[:min(len(frictionRecords), opts.TopSessions)]
 
 	for _, lt := range deferredLongTurns {
-		if len(templateKeySess[lt.key]) >= templateMinSessions {
+		if lt.key != "" && len(templateKeySess[lt.key]) >= templateMinSessions {
 			continue
 		}
-		for ph := range lt.phrases {
-			markSess(phraseSessSet, ph, lt.sessNum)
-		}
-		for ph, snip := range lt.phraseExamples {
-			appendExample(phraseExamples, ph, snip)
+		for _, seg := range lt.segments {
+			if seg.segHash != 0 && len(boilerplateLineSess[seg.segHash]) >= boilerplateMinSessions {
+				continue
+			}
+			for ph := range seg.phrases {
+				markSess(phraseSessSet, ph, lt.sessNum)
+				if snip := lt.phraseExamples[ph]; snip != "" {
+					appendExample(phraseExamples, ph, snip)
+				}
+			}
+			if collectControlCues {
+				for cc := range seg.controlCues {
+					markSess(controlCueSessSet, cc, lt.sessNum)
+					if snip := lt.controlCueExamples[cc]; snip != "" {
+						appendExample(controlCueExamples, cc, snip)
+					}
+				}
+			}
 		}
 		if len(lt.corrections) > 0 {
 			rawCorrections = append(rawCorrections, lt.corrections...)
@@ -1515,6 +1651,12 @@ func RunAudit(opts AuditOptions) AuditReport {
 	}
 	maxTopTerms = min(maxTopTerms, 300)
 
+	maxControlCues := opts.TopTerms
+	if maxControlCues <= 0 {
+		maxControlCues = defaultControlCuesOut
+	}
+	maxControlCues = min(maxControlCues, maxControlCuesOut)
+
 	allTerms := clusterAndRankTerms(
 		termSessSet, termPainSessSet, termSessSec, termExplicitHunted,
 		termPainExamples, termAnyExamples, langs, opts.Redact, 0,
@@ -1524,6 +1666,14 @@ func RunAudit(opts AuditOptions) AuditReport {
 	)
 	allPhrases := rankRecurringPhrases(phraseSessSet, phraseExamples, opts.Redact, 0)
 	allUtterances := rankShortUtterances(utteranceSessSet, utteranceExamples, opts.Redact, 0)
+	var allSampleUtterances []RecurringPhraseRecord
+	if collectSample {
+		allSampleUtterances = rankShortUtteranceSample(sampleUtteranceSessSet, 0)
+	}
+	var allControlCues []RecurringPhraseRecord
+	if collectControlCues {
+		allControlCues = rankControlCues(controlCueSessSet, controlCueExamples, opts.Redact, 0)
+	}
 	allTargets := rankSearchTargets(targetSessSet, targetCalls, targetKinds, 0)
 
 	lexEntries := loadCoverageLexicon(opts)
@@ -1591,6 +1741,33 @@ func RunAudit(opts AuditOptions) AuditReport {
 			allUtterances = uncovUtterances
 		}
 
+		if opts.Uncovered && len(allSampleUtterances) > 0 {
+			var uncovSample []RecurringPhraseRecord
+			for _, rec := range allSampleUtterances {
+				if !cov.matchesPhrase(rec.Phrase, langs) {
+					uncovSample = append(uncovSample, rec)
+				}
+			}
+			allSampleUtterances = uncovSample
+		}
+
+		if collectControlCues {
+			var uncovControl []RecurringPhraseRecord
+			for _, rec := range allControlCues {
+				if cov.matchesPhrase(rec.Phrase, langs) {
+					stats.ControlCuesCovered++
+				} else {
+					stats.ControlCuesUncovered++
+					if opts.Uncovered {
+						uncovControl = append(uncovControl, rec)
+					}
+				}
+			}
+			if opts.Uncovered {
+				allControlCues = uncovControl
+			}
+		}
+
 		var uncovTargets []SearchTargetRecord
 		for i := range allTargets {
 			rec := allTargets[i]
@@ -1626,6 +1803,12 @@ func RunAudit(opts AuditOptions) AuditReport {
 	if len(allUtterances) > maxTopTerms {
 		allUtterances = allUtterances[:maxTopTerms]
 	}
+	if sampleLimit > 0 && len(allSampleUtterances) > sampleLimit {
+		allSampleUtterances = allSampleUtterances[:sampleLimit]
+	}
+	if len(allControlCues) > maxControlCues {
+		allControlCues = allControlCues[:maxControlCues]
+	}
 	if len(allTargets) > maxTopTerms {
 		allTargets = allTargets[:maxTopTerms]
 	}
@@ -1634,6 +1817,8 @@ func RunAudit(opts AuditOptions) AuditReport {
 	rep.TopRecurringAcronyms = allAcronyms
 	rep.TopRecurringPhrases = allPhrases
 	rep.TopShortUtterances = allUtterances
+	rep.ShortUtteranceSample = allSampleUtterances
+	rep.ControlLanguageCues = allControlCues
 	rep.DetectedCorrections = rankCorrections(rawCorrections)
 	rep.RecurringSearchTargets = allTargets
 
@@ -2320,8 +2505,11 @@ func FormatAuditMarkdown(rep AuditReport, redact bool) string {
 			{"Recurring acronyms (covered / uncovered)", fmt.Sprintf("%d / %d", cs.AcronymsCovered, cs.AcronymsUncovered)},
 			{"Recurring phrases (covered / uncovered)", fmt.Sprintf("%d / %d", cs.PhrasesCovered, cs.PhrasesUncovered)},
 			{"Short utterances (covered / uncovered)", fmt.Sprintf("%d / %d", cs.UtterancesCovered, cs.UtterancesUncovered)},
-			{"Search targets (with ref / needing ref)", fmt.Sprintf("%d / %d", cs.TargetsWithRef, cs.TargetsNeedingRef)},
 		}
+		if cs.ControlCuesCovered+cs.ControlCuesUncovered > 0 {
+			covRows = append(covRows, []string{"Control language cues (covered / uncovered)", fmt.Sprintf("%d / %d", cs.ControlCuesCovered, cs.ControlCuesUncovered)})
+		}
+		covRows = append(covRows, []string{"Search targets (with ref / needing ref)", fmt.Sprintf("%d / %d", cs.TargetsWithRef, cs.TargetsNeedingRef)})
 		lines = append(lines, "## Lexicon Coverage", "")
 		lines = append(lines, RenderTable([]string{"Stream", "Count"}, covRows, []string{"l", "r"}, nil, false)...)
 		lines = append(lines, "")
@@ -2426,6 +2614,21 @@ func FormatAuditMarkdown(rep AuditReport, redact bool) string {
 				row = append(row, ex)
 			}
 			rows = append(rows, row)
+		}
+		lines = append(lines, RenderTable(hdr, rows, aln, nil, false)...)
+		lines = append(lines, "")
+	}
+
+	if !redact && len(rep.ControlLanguageCues) > 0 {
+		lines = append(lines, "## Control Language Cues", "")
+		hdr, aln := []string{"Cue", "Sessions", "Example"}, []string{"l", "r", "l"}
+		var rows [][]string
+		for _, c := range rep.ControlLanguageCues {
+			ex := "—"
+			if len(c.Examples) > 0 {
+				ex = mdCell(c.Examples[0])
+			}
+			rows = append(rows, []string{"`" + mdCell(c.Phrase) + "`", strconv.Itoa(c.Sessions), ex})
 		}
 		lines = append(lines, RenderTable(hdr, rows, aln, nil, false)...)
 		lines = append(lines, "")

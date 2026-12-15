@@ -24,9 +24,10 @@ Check all three pillars across multiple expanding waves so nothing falls through
 2. **Landmarks (Where truth lives):** active repositories, workspace folders, installed local apps & CLIs, nested documentation/atlas/module catalogs, and the boundary between live systems vs dead archives (`--ref` targets).
 3. **Input & System Gaps (What breaks before or outside the lexicon):** recurring STT/dictation glitches and OS/launcher replacements on the human-input side, silent misunderstandings revealed by user self-corrections (no `grep` ever ran), and structural rule/doc gaps that belong in `AGENTS.md`/rules rather than `lexicon.json`.
 
-### Two Entry Modes
-- **Multi-Wave Pyramid Discovery (Default):** run **4 structured waves** (Wave 1 Broad Map → Wave 2 `--uncovered` Residual Tail → Wave 3 Orthogonal Deep-Angle Sweep → Wave 4 Saturation Check, Critical Review & Scaled `verify`), producing all 5 clean outputs. Never stop at one shallow 30–100 entry pass on a rich multi-agent corpus!
-- **Quick 1-Minute Preview (Only if explicitly requested):** if the user asks only for a fast dry-run ("just show me a quick preview"), run `englessias audit --all-turns --limit 160 --top 25`, label it explicitly as a *preview slice (not a full map)*, and offer the Multi-Wave Pyramid Discovery next.
+### Entry Modes (Two-Tier Discovery)
+- **Standard 4-Wave Discovery (Default for `<= 300` live sessions):** run Waves 1 → 2 (`--uncovered`) → 3 (Orthogonal Sweep) → 4 (Saturation Gate, Critical Review & Scaled `verify`), producing all 5 clean outputs.
+- **Deep Discovery Mode (Default for `> 300` live sessions, or whenever the user asks for maximum completeness):** run Standard Waves 1–4 **plus** the 6 Deep Passes (**A** Top-5 Project Internals & UI Screens/Widgets, **B** Knowledge Catalogs & Selective `INDEX.md`/TOC Expansion, **C** Control Language & Style Dialect via `--control-cues --sample-utterances 400`, **D** Guarded Everyday Domain/Business Vocabulary, **E** Negative Boundaries: Archives & "Do Not Confuse" Pairs, **F** `doctor --check-refs --check-guards` & Scaled Hygiene Gate).
+- **Quick 1-Minute Preview (Only if explicitly requested):** if the user asks only for a fast dry-run ("just show me a quick preview"), run `englessias audit --all-turns --limit 160 --top 25`, label it explicitly as a *preview slice (not a full map)*, and offer Standard or Deep Discovery next.
 
 ---
 
@@ -153,6 +154,32 @@ Import Wave 3 additions into staging (`Draft v3`).
 
 ---
 
+### Deep Discovery Passes (Run When Live Corpus `> 300` Sessions or User Asks for Maximum Depth)
+
+After Wave 3, execute these 6 targeted deep passes before Wave 4's saturation gate so high-volume power-user workspaces capture internal product UI/modules, expanded past-work TOCs, operational control language, guarded domain vocabulary, and negative boundaries without bloating single-turn prompts:
+
+1. **Pass A — Top-5 Flagship Project Internals & UI Screens/Widgets:**
+   Pick the user's top 5 most frequent active projects from Wave 1 and read their **structural skeleton** (read-only: `README`, `AGENTS.md`, plus the list of UI screens, panels, widgets, sidebar tabs, CLI subcommands, and pipeline stages). Extract recurring *internal* sub-product terms (`kind: term` with verified `--ref` pointing directly to the relevant module/widget/doc).
+2. **Pass B — Knowledge Catalogs & Selective TOC Expansion (`INDEX.md` → `kind: ref`):**
+   Inspect tables of contents / index files across local documentation folders, notes directories, `outputs/`, knowledge/atlas indexes, and local web-chat exports (strictly read-only). First map each top-level catalog; then, for the user's **highest-value indexes/TOCs** (`INDEX.md`, recurring named series, playbooks), selectively expand major named works and series into direct `kind: ref` entries so colloquial titles jump straight to the exact file. Skip raw one-off drafts or private client files; note any unmounted/external archive pointers in Output 5.
+3. **Pass C — Control Language & Style Dialect (`--control-cues` + `--sample-utterances`):**
+   Rare-token filters intentionally drop ordinary words, yet a user's operational control language (autonomy/background modes, pause/do-not-touch boundaries, explanation-depth/style cues, review & continuation directives) is a huge source of friction. Run:
+   ```bash
+   ENGLESSIAS_HOME=/tmp/englessias-staging englessias audit \
+     --full --all-turns --uncovered --control-cues --sample-utterances 400 --top 120 --json > /tmp/englessias-control.json
+   ```
+   Review **both** `control_language_cues` (structural 1-word directives & 2–5 word boundary/mode clauses) and `short_utterance_sample` (1–8 word live utterances, even frequency 1–2). Semantically cluster paraphrases of the **same** operational intent into crisp, atomic `kind: phrase` entries (keep distinct intents separate rather than lumping unrelated commands together; do not shrink Wave 3 app/acronym coverage to make room). Skip filler, reactions, and pasted prompt templates; attach `when:`/`not:` guards to any ambiguous short directive so casual everyday mentions stay silent.
+4. **Pass D — Guarded Everyday Domain & Business Vocabulary:**
+   Surface recurring everyday-word domain/workflow terms from the user's active projects, rules, and chats (e.g., domain concepts like queue, template, sender, pipeline, ranking, campaign, release, staging, commit — terms filtered out by rare-token heuristics). Include them **only** when they carry genuine operational disambiguation AND mandatory `when:`/`not:` context guards so they fire inside domain prompts and remain 100% silent in casual speech.
+5. **Pass E — Negative Boundaries ("Archive / Do Not Touch" & "Do Not Confuse A vs B"):**
+   Explicitly map two classes of silent errors:
+   - *Archived / dead directories or legacy projects:* mark clearly as archived/deprecated (or list in Output 5 *Outside the Lexicon* → `AGENTS.md`) so agents stop hunting in dead folders.
+   - *Lookalike / homonym confusion pairs* (from `detected_corrections` and similar project/tool names): add explicit disambiguation and mandatory surrounding-context `when:`/`not:` guards on both sides of each pair.
+6. **Pass F — On-Disk `--ref` & Guard Lint Hygiene + Scaled Anti-Noise Gate:**
+   Run `ENGLESSIAS_HOME=/tmp/englessias-staging englessias doctor --check-refs --check-guards` and require **0 broken local `--ref` paths** and **0 guard-lint bugs** (`self_word_in_when`, `same_stem_in_not_when`, `unguarded_short_alias`; any broken path found in existing workspace configs goes into Output 5 *Outside the Lexicon*). Scale `verify.txt` proportionally (`>= 250–350` realistic cases on deep corpora, with strong everyday `-|` negative and `!ForbiddenTerm|` homonym coverage — especially testing every Pass C control phrase and Pass D everyday domain term!).
+
+---
+
 ### Wave 4 — Saturation Gate, Critical Review & Scaled Regression Check
 Run one final `--uncovered` residual check against `Draft v3`:
 
@@ -245,7 +272,8 @@ englessias scan --save-checkpoint
 Close by giving the user the two commands that keep their map sharp without starting from scratch:
 - **Periodic delta discovery (daily/weekly):**
   `englessias scan --uncovered --top 60` — inspects **only new chats** since `scan_state.json`, automatically hiding already-known entries so only genuinely new terms, acronyms, phrases, corrections, and missing `--ref` targets appear. After reviewing/importing and re-running `englessias verify`, advance the checkpoint with `englessias scan --save-checkpoint`.
-- **Honest before/after impact (after `>= 7` days / `>= 10` new chats):**
-  `englessias impact --days 7 --html` — shows real per-chat friction delta and per-trigger hit stats (what fires, what stays silent, any noisy triggers to guard).
+- **Honest before/after impact & hygiene (after `>= 7` days / `>= 10` new chats):**
+  - `englessias impact --days 7 --html` — shows real per-chat friction delta, per-trigger hit stats, plus **noisy-term warnings** (candidates to tighten `when:`/`not:`) and **stale-term counts** (0-hit entries after `>= 20` hook calls, candidates to prune).
+  - `englessias doctor --check-refs --check-guards` — verifies all local `--ref` paths on disk are still alive and lints `when:`/`not_when:` guards for self-blocks, no-ops, or unguarded short aliases (100% offline).
 
 *(Optional opt-in: `allow_inline_memory` defaults to `false`; enable only if the user explicitly asks for in-chat `remember: X -> Y` / `forget term X` commands.)*

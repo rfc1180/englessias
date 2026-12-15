@@ -12,7 +12,7 @@ Deploy|деплой, выкатка|Deploy code or service to staging/production
 Localhost|локалка, локалхост|Local development server running on 127.0.0.1
 Production|прод, продакшн|Live production environment
 Repository|репа, репо|Git code repository
-Auth|аут, оус, аус|Authentication and authorization layer (OAuth / JWT / sessions)|not:футбол,теннис,спорт
+Auth|аут, оус, аус|Authentication and authorization layer (OAuth / JWT / sessions)|when:токен,пароль,сессия,доступ,oauth,jwt,login,token,session,cookie,куки,middleware,api,апи,бэк,бэкенд,сервер,клиент,запрос,header,auth;not:футбол,теннис,спорт,матч,мяч,судья
 Head|хед, хэд|Git HEAD pointer or HTTP HEAD request|when:гит,ветка,коммит,ребейз,откат,git,commit,branch,http,запрос,rebase
 Type|тайп|Static type annotation or schema type|when:типизация,интерфейс,схема,аннотация,typescript,mypy,pyright,interface,schema
 CLI|сиэлай, цли|Command-line interface tool

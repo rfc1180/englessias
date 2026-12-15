@@ -224,6 +224,10 @@ func FormatAuditHTML(rep AuditReport, redact bool) string {
 		rightHTML += fmt.Sprintf(`<div class="srow"><span class="sk">Short utterances</span><span class="sv">%s</span></div>`,
 			html.EscapeString(FormatIntCommas(len(rep.TopShortUtterances))))
 	}
+	if len(rep.ControlLanguageCues) > 0 {
+		rightHTML += fmt.Sprintf(`<div class="srow"><span class="sk">Control language cues</span><span class="sv">%s</span></div>`,
+			html.EscapeString(FormatIntCommas(len(rep.ControlLanguageCues))))
+	}
 	if len(rep.DetectedCorrections) > 0 {
 		rightHTML += fmt.Sprintf(`<div class="srow"><span class="sk">Detected corrections</span><span class="sv">%s</span></div>`,
 			html.EscapeString(FormatIntCommas(len(rep.DetectedCorrections))))
@@ -344,6 +348,14 @@ func FormatImpactHTML(rep ImpactReport) string {
 		fmt.Sprintf(`<div class="srow"><span class="sk">Hook token tax</span><span class="sv">%s tok</span></div>`,
 			html.EscapeString(FormatIntCommas(obs.HookTaxTokens))),
 	)
+	if len(rep.NoisyTerms) > 0 {
+		rightRows = append(rightRows, fmt.Sprintf(`<div class="srow"><span class="sk">Noisy terms flagged</span><span class="sv">%s</span></div>`,
+			html.EscapeString(FormatIntCommas(len(rep.NoisyTerms)))))
+	}
+	if rep.StaleTermsCount > 0 {
+		rightRows = append(rightRows, fmt.Sprintf(`<div class="srow"><span class="sk">Stale terms (0 hits)</span><span class="sv">%s</span></div>`,
+			html.EscapeString(FormatIntCommas(rep.StaleTermsCount))))
+	}
 
 	return renderEditorialCard(
 		"englessias · Impact",

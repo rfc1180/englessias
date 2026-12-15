@@ -12,7 +12,7 @@ import (
 
 const (
 	matcherCacheMagic   = "ENGM"
-	matcherCacheVersion = 5
+	matcherCacheVersion = 6
 )
 
 // LoadOrBuild loads a pre-indexed Matcher from cachePath when lexPath's

@@ -721,3 +721,396 @@ func TestUncoveredFiltersPrepCoveredTwoGramsAndMarksNeedsRef(t *testing.T) {
 		t.Errorf("expected needs_ref:true in JSON for zephyrus, got %s", string(rawJSON))
 	}
 }
+
+func TestShortUtteranceSamplePoolFilteringRankingUncoveredAndRedact(t *testing.T) {
+	dir := t.TempDir()
+	base := filepath.Join(dir, "englessias_home")
+	now := time.Now().UTC().Add(-time.Hour)
+
+	if _, err := lexicon.Save([]lexicon.TermEntry{
+		{Term: "сделай короче", Meaning: "compress response", Kind: "phrase"},
+	}, base); err != nil {
+		t.Fatalf("save lexicon: %v", err)
+	}
+
+	makeSess := func(name string, offset int, msgs ...string) audit.ChatFileRef {
+		p := filepath.Join(dir, name+".jsonl")
+		var rows []map[string]any
+		for idx, m := range msgs {
+			ts := now.Add(time.Duration(offset*60+idx*5) * time.Second).Format(time.RFC3339)
+			rows = append(rows,
+				map[string]any{"role": "user", "timestamp": ts, "content": m},
+				map[string]any{"role": "assistant", "timestamp": ts, "content": "Done."},
+			)
+		}
+		writeJSONL(t, p, rows...)
+		return audit.ChatFileRef{App: "cli", Path: p}
+	}
+
+	files := []audit.ChatFileRef{
+		makeSess("s1", 1,
+			"Сделай короче!",
+			"Проверь логи сборки",
+			"обнови схему таблиц",
+			"пересобери",
+			"ок",
+			"спасибо большое",
+			"use sk-1234567890abcdef123456",
+			"mail user@example.com",
+			"call +1 555 123-4567",
+			"open /etc/hosts",
+			"check https://example.com/status",
+			"run `make test`",
+			"keepalive ping",
+			"fix main.go",
+			"Правила: 1. Следуй инструкции",
+			"эта фраза содержит ровно девять обычных русских слов подряд",
+		),
+		makeSess("s2", 2,
+			"сделай короче",
+			"проверь логи сборки.",
+			"run local build",
+			"собери короткий отчет по всем тестам модуля",
+			"thanks",
+			"thank you",
+			"```go\nfmt.Println(1)\n```\nfix this",
+		),
+	}
+
+	// Default (SampleUtterances == 0) leaves ShortUtteranceSample empty/omitted.
+	repOff := audit.RunAudit(audit.AuditOptions{Full: true, Base: base, ChatFiles: files})
+	if len(repOff.ShortUtteranceSample) != 0 {
+		t.Fatalf("expected empty ShortUtteranceSample when off, got %+v", repOff.ShortUtteranceSample)
+	}
+
+	// Enabled: collects frequency 1 and 2 clean directives, skips secrets/paths/URLs/code/acks/templates/>8 words.
+	rep := audit.RunAudit(audit.AuditOptions{Full: true, SampleUtterances: 50, Base: base, ChatFiles: files})
+	if len(rep.ShortUtteranceSample) == 0 {
+		t.Fatalf("expected non-empty ShortUtteranceSample")
+	}
+
+	gotOrder := make([]string, 0, len(rep.ShortUtteranceSample))
+	gotSessions := make(map[string]int, len(rep.ShortUtteranceSample))
+	for _, r := range rep.ShortUtteranceSample {
+		gotOrder = append(gotOrder, r.Phrase)
+		gotSessions[r.Phrase] = r.Sessions
+		if len(r.Examples) > 0 {
+			t.Errorf("expected no raw Examples on ShortUtteranceSample entry %q, got %+v", r.Phrase, r.Examples)
+		}
+	}
+
+	wantOrder := []string{
+		"сделай короче",                            // 2 sess, 2 words
+		"проверь логи сборки",                      // 2 sess, 3 words
+		"обнови схему таблиц",                      // 1 sess, tier 0 (2-6 words), 3 words (or "run local build" -> ASCII 'r' < Cyrillic 'о')
+		"run local build",                          // wait: let's check exact alphabetical order below
+		"собери короткий отчет по всем тестам модуля", // 1 sess, tier 1 (7 words)
+		"пересобери",                               // 1 sess, tier 2 (1 word)
+	}
+	// Fix expected alphabetical order for equal (1 sess, 3 words): ASCII 'r' < Cyrillic 'о'.
+	wantOrder[2], wantOrder[3] = "run local build", "обнови схему таблиц"
+
+	if len(gotOrder) != len(wantOrder) {
+		t.Fatalf("unexpected ShortUtteranceSample (%d vs %d): %+v", len(gotOrder), len(wantOrder), rep.ShortUtteranceSample)
+	}
+	for i, w := range wantOrder {
+		if gotOrder[i] != w {
+			t.Fatalf("sample[%d] = %q, want %q (full: %+v)", i, gotOrder[i], w, rep.ShortUtteranceSample)
+		}
+	}
+	if gotSessions["сделай короче"] != 2 || gotSessions["проверь логи сборки"] != 2 || gotSessions["run local build"] != 1 {
+		t.Fatalf("unexpected session counts: %+v", gotSessions)
+	}
+
+	// Uncovered filters out phrases already covered by the lexicon ("сделай короче").
+	repUnc := audit.RunAudit(audit.AuditOptions{Full: true, SampleUtterances: 50, Uncovered: true, Base: base, ChatFiles: files})
+	for _, r := range repUnc.ShortUtteranceSample {
+		if r.Phrase == "сделай короче" {
+			t.Fatalf("covered utterance %q must be filtered out when Uncovered=true", r.Phrase)
+		}
+	}
+	if len(repUnc.ShortUtteranceSample) != len(wantOrder)-1 {
+		t.Fatalf("expected %d uncovered sample utterances, got %+v", len(wantOrder)-1, repUnc.ShortUtteranceSample)
+	}
+
+	// Redact suppresses ShortUtteranceSample completely.
+	repRed := audit.RunAudit(audit.AuditOptions{Full: true, SampleUtterances: 50, Redact: true, Base: base, ChatFiles: files})
+	if len(repRed.ShortUtteranceSample) != 0 {
+		t.Fatalf("Redact=true must omit ShortUtteranceSample, got %+v", repRed.ShortUtteranceSample)
+	}
+
+	// Cap enforcement: SampleUtterances > 600 is capped at 600.
+	var capFiles []audit.ChatFileRef
+	for sIdx := 0; sIdx < 5; sIdx++ {
+		var msgs []string
+		for j := 0; j < 150; j++ {
+			msgs = append(msgs, fmt.Sprintf("check module %s", numToAlpha(sIdx*150+j)))
+		}
+		capFiles = append(capFiles, makeSess(fmt.Sprintf("many_%d", sIdx), 10+sIdx, msgs...))
+	}
+	repCap := audit.RunAudit(audit.AuditOptions{Full: true, SampleUtterances: 999, Base: base, ChatFiles: capFiles})
+	if len(repCap.ShortUtteranceSample) != 600 {
+		t.Fatalf("expected ShortUtteranceSample cap at 600, got %d", len(repCap.ShortUtteranceSample))
+	}
+}
+
+func TestControlLanguageCuesDiscovery(t *testing.T) {
+	dir := t.TempDir()
+	base := filepath.Join(dir, "base")
+	now := time.Now().UTC()
+
+	// Seed a small lexicon covering one English cue and one Russian cue for --uncovered tests.
+	if _, err := lexicon.RememberWithOptions("StepByStep", "Explain step by step", lexicon.RememberOptions{
+		Kind:    "phrase",
+		Aliases: []string{"step by step"},
+	}, base); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lexicon.RememberWithOptions("NoTouchMode", "Hold edits until confirmed", lexicon.RememberOptions{
+		Kind:    "phrase",
+		Aliases: []string{"без спешки"},
+	}, base); err != nil {
+		t.Fatal(err)
+	}
+
+	makeSess := func(name string, minsAgo int, userMsgs ...string) audit.ChatFileRef {
+		t.Helper()
+		p := filepath.Join(dir, name+".jsonl")
+		var lines []string
+		ts := now.Add(-time.Duration(minsAgo) * time.Minute)
+		for i, msg := range userMsgs {
+			b, err := json.Marshal(msg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines = append(lines, `{"role":"user","timestamp":"`+ts.Add(time.Duration(i*2)*time.Second).Format(time.RFC3339)+`","content":`+string(b)+`}`)
+			lines = append(lines, `{"role":"assistant","timestamp":"`+ts.Add(time.Duration(i*2+1)*time.Second).Format(time.RFC3339)+`","content":"ok"}`)
+		}
+		if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return audit.ChatFileRef{App: "testsrc", Path: p}
+	}
+
+	// Repeated template prompt (>=180 runes across 4 sessions) must be suppressed from control cues.
+	repeatedTemplate := "Rules: 1. Always keep patches small and isolated. Never alter unrelated modules. Explain your approach cleanly before running checks. Do not skip verification steps or ignore warnings in build output."
+
+	files := []audit.ChatFileRef{
+		makeSess("s1", 60,
+			"Сделай без спешки, не ломай сборку",
+			"Подожди!",
+			"Don't touch staging config, explain step by step",
+			"Rethink.",
+			"Show minimal diff",
+			"По умолчанию в этом файле все ок",
+			"Check https://example.invalid/docs and /tmp/demo_file.go",
+			"```go\nfunc never_extract_code() {}\n```",
+			"token sk-1234567890abcdefghijklmnop don't leak",
+			repeatedTemplate,
+		),
+		makeSess("s2", 50,
+			"Работай без спешки, пожалуйста",
+			"Не ломай сборку в этом месте",
+			"Подожди, пожалуйста",
+			"Don't touch production settings",
+			"Explain step by step",
+			"Rethink this",
+			"Show minimal diff",
+			"In general i think it is fine",
+			repeatedTemplate,
+		),
+		makeSess("s3", 40,
+			"Подожди",
+			"Rethink!",
+			"Show minimal diff",
+			"В итоге в принципе все нормально",
+			"by the way i don't know",
+			repeatedTemplate,
+		),
+		makeSess("s4", 30,
+			"без спешки",
+			"собери в тишине",
+			repeatedTemplate,
+		),
+		makeSess("s5", 20,
+			"сделай в тишине",
+		),
+	}
+
+	// Default (ControlCues=false) must leave ControlLanguageCues empty.
+	repOff := audit.RunAudit(audit.AuditOptions{Full: true, Base: base, ChatFiles: files})
+	if len(repOff.ControlLanguageCues) != 0 {
+		t.Fatalf("expected empty ControlLanguageCues when ControlCues=false, got %+v", repOff.ControlLanguageCues)
+	}
+
+	// Enabled (ControlCues=true) extracts both Shape A (RU+EN boundary/mode/standalone clauses) and Shape B (RU+EN 1-word cues).
+	rep := audit.RunAudit(audit.AuditOptions{Full: true, ControlCues: true, Base: base, ChatFiles: files})
+	gotSess := make(map[string]int, len(rep.ControlLanguageCues))
+	for _, r := range rep.ControlLanguageCues {
+		gotSess[r.Phrase] = r.Sessions
+	}
+	for want, minSess := range map[string]int{
+		"без спешки":        3, // Shape A RU boundary lead (>=2 sess)
+		"не ломай сборку":   2, // Shape A RU negation lead (>=2 sess)
+		"в тишине":          2, // Shape A RU mode prep (>=2 sess)
+		"don't touch":       2, // Shape A EN contraction lead (>=2 sess)
+		"step by step":      2, // Shape A EN mode phrase (>=2 sess)
+		"show minimal diff": 3, // Shape A standalone 3-word clause (>=3 sess)
+		"подожди":           3, // Shape B RU 1-word directive (>=3 sess)
+		"rethink":           3, // Shape B EN 1-word directive (>=3 sess)
+	} {
+		if gotSess[want] < minSess {
+			t.Errorf("missing or low-count control cue %q: got %d, want >= %d (all=%+v)", want, gotSess[want], minSess, rep.ControlLanguageCues)
+		}
+	}
+
+	// Reject fillers, code identifiers, URLs/paths, secrets, and repeated templates.
+	for _, forbidden := range []string{
+		"по умолчанию", "в итоге", "в принципе", "в этом", "в файле", "все ок",
+		"in general", "by the way", "i think", "i don't know",
+		"never_extract_code", "sk-1234567890abcdefghijklmnop", "do not skip",
+	} {
+		if _, found := gotSess[forbidden]; found {
+			t.Errorf("control_language_cues must reject %q, got %+v", forbidden, rep.ControlLanguageCues)
+		}
+	}
+
+	// CoverageStats tracks covered vs uncovered control cues.
+	if rep.CoverageStats == nil {
+		t.Fatal("expected non-nil CoverageStats")
+	}
+	if rep.CoverageStats.ControlCuesCovered < 2 || rep.CoverageStats.ControlCuesUncovered < 4 {
+		t.Fatalf("unexpected ControlCues coverage stats: %+v", rep.CoverageStats)
+	}
+
+	// Uncovered=true filters out cues covered in lexicon ("step by step", "без спешки").
+	repUnc := audit.RunAudit(audit.AuditOptions{Full: true, ControlCues: true, Uncovered: true, Base: base, ChatFiles: files})
+	for _, r := range repUnc.ControlLanguageCues {
+		if r.Phrase == "step by step" || r.Phrase == "без спешки" {
+			t.Fatalf("covered control cue %q must be filtered when Uncovered=true", r.Phrase)
+		}
+	}
+
+	// Redact=true must suppress ControlLanguageCues completely.
+	repRed := audit.RunAudit(audit.AuditOptions{Full: true, ControlCues: true, Redact: true, Base: base, ChatFiles: files})
+	if len(repRed.ControlLanguageCues) != 0 {
+		t.Fatalf("Redact=true must omit ControlLanguageCues, got %+v", repRed.ControlLanguageCues)
+	}
+
+	// Cap enforcement: default 80 when TopTerms==0, max 150 when TopTerms>150.
+	var capFiles []audit.ChatFileRef
+	var msgs []string
+	for j := 0; j < 180; j++ {
+		msgs = append(msgs, "without "+numToAlpha(j))
+	}
+	for sIdx := 0; sIdx < 2; sIdx++ {
+		capFiles = append(capFiles, makeSess(fmt.Sprintf("ccap_%d", sIdx), 5+sIdx, msgs...))
+	}
+	repDefCap := audit.RunAudit(audit.AuditOptions{Full: true, ControlCues: true, Base: base, ChatFiles: capFiles})
+	if len(repDefCap.ControlLanguageCues) != 80 {
+		t.Fatalf("expected default ControlLanguageCues cap 80 when TopTerms=0, got %d", len(repDefCap.ControlLanguageCues))
+	}
+	repMaxCap := audit.RunAudit(audit.AuditOptions{Full: true, ControlCues: true, TopTerms: 250, Base: base, ChatFiles: capFiles})
+	if len(repMaxCap.ControlLanguageCues) != 150 {
+		t.Fatalf("expected max ControlLanguageCues cap 150 when TopTerms=250, got %d", len(repMaxCap.ControlLanguageCues))
+	}
+}
+
+func TestControlCuesBoilerplateLineSuppression(t *testing.T) {
+	dir := t.TempDir()
+	base := filepath.Join(dir, "base")
+	now := time.Now().UTC()
+
+	makeSess := func(name string, minsAgo int, userMsgs ...string) audit.ChatFileRef {
+		t.Helper()
+		p := filepath.Join(dir, name+".jsonl")
+		var lines []string
+		ts := now.Add(-time.Duration(minsAgo) * time.Minute)
+		for i, msg := range userMsgs {
+			b, err := json.Marshal(msg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines = append(lines, `{"role":"user","timestamp":"`+ts.Add(time.Duration(i*2)*time.Second).Format(time.RFC3339)+`","content":`+string(b)+`}`)
+			lines = append(lines, `{"role":"assistant","timestamp":"`+ts.Add(time.Duration(i*2+1)*time.Second).Format(time.RFC3339)+`","content":"ok"}`)
+		}
+		if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return audit.ChatFileRef{App: "testsrc", Path: p}
+	}
+
+	// Each of 5 sessions has a DIFFERENT opening header (>80 runes unique prefix so whole-prompt templatePromptKey
+	// will NOT match), followed by verbatim pasted boilerplate lines (>=24 runes) inside long turns (>=120 runes),
+	// plus genuine organic short-turn cues that MUST survive.
+	topics := []string{
+		"Разбери архитектуру кеширования маршрутизатора для сервиса альфа версии один",
+		"Проверь миграцию схемы индексации каталога для сервиса бета версии два",
+		"Собери сравнительную таблицу метрик задержки для сервиса гамма версии три",
+		"Оцени стабильность фонового планировщика очередей для сервиса дельта версии четыре",
+		"Подготовь ревью контрактов сериализации событий для сервиса эпсилон версии пять",
+	}
+	boilerplateBlock := "\nСоблюдай строго, чтобы уложиться в короткий бюджет времени.\nРаботай локально, не создавай файлов и не читай их целиком.\nОтветь только блоком итогов, без повторов пересказа."
+
+	var files []audit.ChatFileRef
+	for i, topic := range topics {
+		longTurn := topic + boilerplateBlock
+		files = append(files, makeSess(
+			fmt.Sprintf("bp_%d", i),
+			50-i*5,
+			longTurn,
+			"подожди, без спешки, не ломай сборку",
+		))
+	}
+
+	rep := audit.RunAudit(audit.AuditOptions{Full: true, ControlCues: true, Base: base, ChatFiles: files})
+	cues := make(map[string]int, len(rep.ControlLanguageCues))
+	for _, r := range rep.ControlLanguageCues {
+		cues[r.Phrase] = r.Sessions
+	}
+	phrases := make(map[string]int, len(rep.TopRecurringPhrases))
+	for _, r := range rep.TopRecurringPhrases {
+		phrases[r.Phrase] = r.Sessions
+	}
+
+	// Pasted boilerplate lines across >=4 sessions must be suppressed from BOTH control_language_cues and top_recurring_phrases.
+	for _, forbiddenCue := range []string{
+		"чтобы уложиться",
+		"не создавай файлов",
+		"не создавай",
+		"не читай их",
+		"не читай",
+		"только блоком",
+		"без повторов пересказа",
+	} {
+		if _, found := cues[forbiddenCue]; found {
+			t.Errorf("boilerplate cue %q leaked into control_language_cues: %+v", forbiddenCue, rep.ControlLanguageCues)
+		}
+	}
+	for _, forbiddenPhrase := range []string{
+		"короткий бюджет",
+		"бюджет времени",
+		"работай локально",
+		"повторов пересказа",
+	} {
+		if _, found := phrases[forbiddenPhrase]; found {
+			t.Errorf("boilerplate phrase %q leaked into top_recurring_phrases: %+v", forbiddenPhrase, rep.TopRecurringPhrases)
+		}
+	}
+
+	// Genuine organic short-turn cues from the same sessions MUST remain intact.
+	for _, wantCue := range []string{"подожди", "без спешки", "не ломай сборку"} {
+		if cues[wantCue] < 5 {
+			t.Errorf("organic control cue %q lost or undercounted: got %d, want 5 (all=%+v)", wantCue, cues[wantCue], rep.ControlLanguageCues)
+		}
+	}
+}
+
+func numToAlpha(n int) string {
+	var b [4]byte
+	for i := 3; i >= 0; i-- {
+		b[i] = byte('a' + (n % 26))
+		n /= 26
+	}
+	return string(b[:])
+}

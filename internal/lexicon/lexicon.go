@@ -308,10 +308,10 @@ func upsertInMemory(entries *[]TermEntry, item TermEntry) (TermEntry, error) {
 			}
 		}
 		if len(item.When) > 0 {
-			ex.When = cleanSlice(append(ex.When, item.When...), true)
+			ex.When = cleanSlice(item.When, true)
 		}
 		if len(item.NotWhen) > 0 {
-			ex.NotWhen = cleanSlice(append(ex.NotWhen, item.NotWhen...), true)
+			ex.NotWhen = cleanSlice(item.NotWhen, true)
 		}
 		ex.Ref = cmp.Or(item.Ref, ex.Ref)
 		ex.Kind = cmp.Or(item.Kind, ex.Kind)

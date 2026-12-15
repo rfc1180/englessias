@@ -3,6 +3,7 @@ package audit
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rfc1180/englessias/internal/config"
 	"github.com/rfc1180/englessias/internal/lexicon"
@@ -18,8 +20,10 @@ import (
 )
 
 const (
-	minBaselineSessions = 10
-	minPostSessions     = 10
+	minBaselineSessions    = 10
+	minPostSessions        = 10
+	minInvocationsForStale = 20
+	maxStaleTermsSample    = 25
 )
 
 var deformedMatchTypes = linguistics.WordSet("stem translit layout typo dictation_glue dictation_split correction")
@@ -107,11 +111,23 @@ type BeforeAfterReport struct {
 	NewCandidateTerms           []RecurringTermRecord `json:"new_candidate_terms,omitempty"`
 }
 
+// TermHygieneRecord flags a high-frequency or unguarded lexicon term that may benefit from when/not guards.
+type TermHygieneRecord struct {
+	Term     string  `json:"term"`
+	Hits     int     `json:"hits"`
+	SharePct float64 `json:"share_pct"`
+	Guarded  bool    `json:"guarded"`
+	Reason   string  `json:"reason"`
+}
+
 // ImpactReport is the top-level output of `englessias impact`.
 type ImpactReport struct {
-	WindowDays  int               `json:"window_days"`
-	Observed    ObservedMetrics   `json:"observed"`
-	BeforeAfter BeforeAfterReport `json:"before_after"`
+	WindowDays       int                 `json:"window_days"`
+	Observed         ObservedMetrics     `json:"observed"`
+	BeforeAfter      BeforeAfterReport   `json:"before_after"`
+	NoisyTerms       []TermHygieneRecord `json:"noisy_terms,omitempty"`
+	StaleTermsCount  int                 `json:"stale_terms_count,omitempty"`
+	StaleTermsSample []string            `json:"stale_terms_sample,omitempty"`
 }
 
 // ParseUTC parses an ISO-8601 UTC timestamp ("YYYY-MM-DDTHH:MM:SSZ") without DST drift.
@@ -204,7 +220,7 @@ func FormatAgentCounts(agents map[string]int) string {
 	return strings.Join(parts, ", ")
 }
 
-func computeObserved(mpath string, days int) ObservedMetrics {
+func computeObserved(mpath string, days int) (ObservedMetrics, map[string]int) {
 	cutoffTS := float64(time.Now().Unix()) - float64(days)*86400.0
 	stages, matchTypes, topTerms := make(map[string]int), make(map[string]int), make(map[string]int)
 	agents := make(map[string]int)
@@ -302,7 +318,89 @@ func computeObserved(mpath string, days int) ObservedMetrics {
 		HookTaxTokens: totalHintTokens, AvgTokensPerHint: avgTok,
 		LatencyMS: LatencySummary{percentile(latAll, 50), percentile(latAll, 95), percentile(latS1, 50)},
 		Agents:    agents, Stages: stages, MatchTypes: matchTypes, TopHelpedTerms: helped[:min(len(helped), 15)],
+	}, topTerms
+}
+
+func isShortOrHomonymEntry(e lexicon.TermEntry, langs []string) bool {
+	forms := make([]string, 0, 1+len(e.Aliases))
+	forms = append(forms, e.Term)
+	forms = append(forms, e.Aliases...)
+	for _, f := range forms {
+		nf := strings.TrimSpace(linguistics.NormalizeText(f))
+		if nf == "" || strings.ContainsRune(nf, ' ') {
+			continue
+		}
+		if utf8.RuneCountInString(nf) <= 4 || linguistics.IsCommonVerbOrWord(nf, langs) {
+			return true
+		}
 	}
+	return false
+}
+
+func computeLexiconHygiene(obs ObservedMetrics, termHits map[string]int, root string, langs []string) ([]TermHygieneRecord, int, []string) {
+	entries, _ := lexicon.Load(root, false)
+	entryByNorm := make(map[string]lexicon.TermEntry, len(entries))
+	for _, e := range entries {
+		if nt := strings.TrimSpace(linguistics.NormalizeText(e.Term)); nt != "" {
+			entryByNorm[nt] = e
+		}
+	}
+
+	var noisy []TermHygieneRecord
+	for term, hits := range termHits {
+		if hits <= 0 {
+			continue
+		}
+		sharePct := pctOf(hits, obs.HookInvocations)
+		entry, hasEntry := entryByNorm[strings.TrimSpace(linguistics.NormalizeText(term))]
+		guarded := hasEntry && (len(entry.When) > 0 || len(entry.NotWhen) > 0)
+		highShare := hits >= 5 && sharePct >= 20.0
+		unguardedRisk := hits >= 10 && hasEntry && !guarded && isShortOrHomonymEntry(entry, langs)
+		if highShare || unguardedRisk {
+			reason := "high_trigger_share"
+			if !highShare {
+				reason = "unguarded_short_or_homonym"
+			}
+			noisy = append(noisy, TermHygieneRecord{
+				Term:     term,
+				Hits:     hits,
+				SharePct: sharePct,
+				Guarded:  guarded,
+				Reason:   reason,
+			})
+		}
+	}
+	slices.SortFunc(noisy, func(a, b TermHygieneRecord) int {
+		return cmp.Or(
+			cmp.Compare(b.Hits, a.Hits),
+			cmp.Compare(b.SharePct, a.SharePct),
+			cmp.Compare(a.Term, b.Term),
+		)
+	})
+
+	var staleCount int
+	var staleSample []string
+	if obs.HookInvocations >= minInvocationsForStale && len(entries) > 0 {
+		hitNorm := make(map[string]bool, len(termHits))
+		for term, hits := range termHits {
+			if hits > 0 {
+				hitNorm[strings.TrimSpace(linguistics.NormalizeText(term))] = true
+			}
+		}
+		var stale []string
+		for _, e := range entries {
+			nt := strings.TrimSpace(linguistics.NormalizeText(e.Term))
+			if nt != "" && !hitNorm[nt] {
+				stale = append(stale, e.Term)
+			}
+		}
+		slices.Sort(stale)
+		staleCount = len(stale)
+		if len(stale) > 0 {
+			staleSample = stale[:min(len(stale), maxStaleTermsSample)]
+		}
+	}
+	return noisy, staleCount, staleSample
 }
 
 func computeBeforeAfter(opts ImpactOptions, root string, cfg config.Config, langs []string) BeforeAfterReport {
@@ -366,10 +464,16 @@ func computeBeforeAfter(opts ImpactOptions, root string, cfg config.Config, lang
 func ComputeImpact(opts ImpactOptions) ImpactReport {
 	days, root := cmp.Or(opts.Days, 7), config.ResolveBase(opts.Base)
 	cfg, _ := config.Load(root, false)
+	langs := effectiveLangs(nil, cfg.Languages)
+	obs, termHits := computeObserved(filepath.Join(root, "metrics.jsonl"), days)
+	noisy, staleCount, staleSample := computeLexiconHygiene(obs, termHits, root, langs)
 	return ImpactReport{
-		WindowDays:  days,
-		Observed:    computeObserved(filepath.Join(root, "metrics.jsonl"), days),
-		BeforeAfter: computeBeforeAfter(opts, root, cfg, effectiveLangs(nil, cfg.Languages)),
+		WindowDays:       days,
+		Observed:         obs,
+		BeforeAfter:      computeBeforeAfter(opts, root, cfg, langs),
+		NoisyTerms:       noisy,
+		StaleTermsCount:  staleCount,
+		StaleTermsSample: staleSample,
 	}
 }
 
@@ -441,6 +545,30 @@ func FormatImpactMarkdown(rep ImpactReport) string {
 			lines = append(lines, fmt.Sprintf("- `%s` — %d chats (%d stumbles)", mdCell(it.Term), it.Sessions, it.PainSessions))
 		}
 	}
+	if len(rep.NoisyTerms) > 0 || rep.StaleTermsCount > 0 {
+		lines = append(lines, "", "## Lexicon Hygiene", "")
+		if len(rep.NoisyTerms) > 0 {
+			lines = append(lines, fmt.Sprintf("- **High-frequency / noisy terms flagged:** %d (review `when:`/`not:` guards if false positives occur)", len(rep.NoisyTerms)))
+			for _, nt := range rep.NoisyTerms[:min(10, len(rep.NoisyTerms))] {
+				guardLabel := "unguarded"
+				if nt.Guarded {
+					guardLabel = "guarded"
+				}
+				lines = append(lines, fmt.Sprintf("  - `%s` — %d hits (%.1f%% of hook calls, %s, %s)", mdCell(nt.Term), nt.Hits, nt.SharePct, guardLabel, nt.Reason))
+			}
+		}
+		if rep.StaleTermsCount > 0 {
+			samplePart := ""
+			if len(rep.StaleTermsSample) > 0 {
+				shown := make([]string, 0, min(10, len(rep.StaleTermsSample)))
+				for _, t := range rep.StaleTermsSample[:min(10, len(rep.StaleTermsSample))] {
+					shown = append(shown, "`"+mdCell(t)+"`")
+				}
+				samplePart = " (sample: " + strings.Join(shown, ", ") + ")"
+			}
+			lines = append(lines, fmt.Sprintf("- **Stale lexicon entries (0 hits in last %d days):** %d%s", obs.WindowDays, rep.StaleTermsCount, samplePart))
+		}
+	}
 	return strings.TrimRight(strings.Join(lines, "\n"), "\n") + "\n"
 }
 
@@ -450,6 +578,46 @@ func FormatImpactMarkdown(rep ImpactReport) string {
 type SourceMatchStatus struct {
 	Pattern string `json:"pattern"`
 	Matches int    `json:"matches"`
+}
+
+// BrokenRefRecord describes a lexicon --ref path that failed local on-disk verification.
+type BrokenRefRecord struct {
+	Term   string `json:"term"`
+	Ref    string `json:"ref"`
+	Reason string `json:"reason"`
+}
+
+// RefCheckReport summarizes offline on-disk verification of lexicon --ref entries.
+type RefCheckReport struct {
+	Checked       int               `json:"checked"`
+	LocalValid    int               `json:"local_valid"`
+	RemoteSkipped int               `json:"remote_skipped"`
+	BrokenCount   int               `json:"broken_count"`
+	Broken        []BrokenRefRecord `json:"broken"`
+}
+
+// GuardIssueRecord describes a single when/not_when guard or short-alias footgun in a lexicon entry.
+type GuardIssueRecord struct {
+	Term      string `json:"term"`
+	Alias     string `json:"alias"`
+	GuardWord string `json:"guard_word,omitempty"`
+	Kind      string `json:"kind"`
+	Message   string `json:"message"`
+}
+
+// GuardCheckReport summarizes offline linting of lexicon when/not_when guards and short aliases.
+type GuardCheckReport struct {
+	EntriesChecked int                `json:"entries_checked"`
+	IssuesCount    int                `json:"issues_count"`
+	Issues         []GuardIssueRecord `json:"issues"`
+}
+
+// DoctorOptions configures RunDoctorWithOptions.
+type DoctorOptions struct {
+	Base        string
+	CheckRefs   bool
+	CheckGuards bool
+	LexiconPath string
 }
 
 // DoctorReport summarizes local setup health strictly read-only.
@@ -473,14 +641,256 @@ type DoctorReport struct {
 		TotalMatchedFiles int                 `json:"total_matched_files"`
 		Items             []SourceMatchStatus `json:"items"`
 	} `json:"history_sources"`
-	Warnings []string `json:"warnings"`
+	RefCheck   *RefCheckReport   `json:"ref_check,omitempty"`
+	GuardCheck *GuardCheckReport `json:"guard_check,omitempty"`
+	Warnings   []string          `json:"warnings"`
 }
 
 func pathExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
+func checkLexiconRefs(entries []lexicon.TermEntry) *RefCheckReport {
+	rc := &RefCheckReport{Broken: []BrokenRefRecord{}}
+	for _, e := range entries {
+		ref := strings.TrimSpace(e.Ref)
+		if ref == "" {
+			continue
+		}
+		rc.Checked++
+		if lexicon.IsRemoteRef(ref) {
+			rc.RemoteSkipped++
+			continue
+		}
+		expanded := strings.TrimSpace(config.ExpandHome(ref))
+		if expanded == "" {
+			rc.Broken = append(rc.Broken, BrokenRefRecord{Term: e.Term, Ref: ref, Reason: "not_found"})
+			continue
+		}
+		linfo, lerr := os.Lstat(expanded)
+		_, serr := os.Stat(expanded)
+		if serr == nil {
+			rc.LocalValid++
+			continue
+		}
+		reason := "stat_error"
+		if lerr == nil && linfo.Mode()&os.ModeSymlink != 0 {
+			reason = "dangling_symlink"
+		} else if errors.Is(serr, os.ErrNotExist) {
+			reason = "not_found"
+		}
+		rc.Broken = append(rc.Broken, BrokenRefRecord{Term: e.Term, Ref: ref, Reason: reason})
+	}
+	slices.SortFunc(rc.Broken, func(a, b BrokenRefRecord) int {
+		return cmp.Or(cmp.Compare(a.Term, b.Term), cmp.Compare(a.Ref, b.Ref))
+	})
+	rc.BrokenCount = len(rc.Broken)
+	return rc
+}
+
+func guardWordStems(word string, langs []string) map[string]bool {
+	out := map[string]bool{word: true}
+	for _, st := range linguistics.StemVariants(word, langs) {
+		if utf8.RuneCountInString(st) >= 3 {
+			out[st] = true
+		}
+	}
+	return out
+}
+
+func sameScriptWord(a, b string) bool {
+	aLat, aCyr := linguistics.HasLatin(a), linguistics.HasCyrillic(a)
+	bLat, bCyr := linguistics.HasLatin(b), linguistics.HasCyrillic(b)
+	return (aLat && bLat && !aCyr && !bCyr) || (aCyr && bCyr && !aLat && !bLat)
+}
+
+func sharesGuardStem(tok, kwNorm string, tokStems, kwStems map[string]bool) bool {
+	if tok == kwNorm {
+		return true
+	}
+	sameScr := sameScriptWord(tok, kwNorm)
+	for s := range tokStems {
+		if kwStems[s] && utf8.RuneCountInString(s) >= 3 && (sameScr || s == tok || s == kwNorm) {
+			return true
+		}
+	}
+	tokLat, tokCyr := linguistics.HasLatin(tok), linguistics.HasCyrillic(tok)
+	kwLat, kwCyr := linguistics.HasLatin(kwNorm), linguistics.HasCyrillic(kwNorm)
+	if linguistics.IsCrossScript(tokLat, tokCyr, kwLat, kwCyr) &&
+		utf8.RuneCountInString(tok) >= 4 && utf8.RuneCountInString(kwNorm) >= 4 {
+		tokSkels := make(map[string]bool, len(tokStems))
+		for tf := range tokStems {
+			if utf8.RuneCountInString(tf) >= 4 {
+				if sk := linguistics.PhoneticSkeleton(tf); len(sk) >= 4 {
+					tokSkels[sk] = true
+				}
+			}
+		}
+		for kf := range kwStems {
+			if utf8.RuneCountInString(kf) >= 4 {
+				if sk := linguistics.PhoneticSkeleton(kf); len(sk) >= 4 && tokSkels[sk] {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func aliasHasShorterBaseWithout(e lexicon.TermEntry, aliasToks []string, kwNorm string) bool {
+	if len(aliasToks) <= 1 {
+		return false
+	}
+	aliasSet := make(map[string]bool, len(aliasToks))
+	for _, t := range aliasToks {
+		aliasSet[t] = true
+	}
+	candidates := make([]string, 0, len(e.Aliases)+1)
+	if t := strings.TrimSpace(linguistics.NormalizeText(e.Term)); t != "" {
+		candidates = append(candidates, t)
+	}
+	for _, a := range e.Aliases {
+		if an := strings.TrimSpace(linguistics.NormalizeText(a)); an != "" {
+			candidates = append(candidates, an)
+		}
+	}
+	for _, cand := range candidates {
+		cToks := linguistics.Tokenize(cand)
+		if len(cToks) == 0 || len(cToks) >= len(aliasToks) {
+			continue
+		}
+		if slices.Contains(cToks, kwNorm) {
+			continue
+		}
+		allIn := true
+		for _, ct := range cToks {
+			if !aliasSet[ct] {
+				allIn = false
+				break
+			}
+		}
+		if allIn {
+			return true
+		}
+	}
+	return false
+}
+
+func checkLexiconGuards(entries []lexicon.TermEntry, langs []string) *GuardCheckReport {
+	langs = effectiveLangs(langs, nil)
+	gc := &GuardCheckReport{
+		EntriesChecked: len(entries),
+		Issues:         []GuardIssueRecord{},
+	}
+	type issueKey struct{ term, alias, guard, kind string }
+	seen := make(map[issueKey]bool)
+	addIssue := func(term, alias, guard, kind, msg string) {
+		k := issueKey{term, alias, guard, kind}
+		if seen[k] {
+			return
+		}
+		seen[k] = true
+		gc.Issues = append(gc.Issues, GuardIssueRecord{
+			Term:      term,
+			Alias:     alias,
+			GuardWord: guard,
+			Kind:      kind,
+			Message:   msg,
+		})
+	}
+	for _, e := range entries {
+		// 1. self_word_in_when: alias (single-word, full phrase, or exact token of a short non-compound alias)
+		// appears verbatim in its own When list — making when: a silent no-op for that alias.
+		// Compound "shorter_alias + guard_word" forms (e.g. "docker container" when "docker" is also an alias/term
+		// and "container" is in When) are intentional pre-disambiguated aliases and are skipped.
+		if len(e.When) > 0 {
+			for _, alias := range e.Aliases {
+				aNorm := strings.TrimSpace(linguistics.NormalizeText(alias))
+				if aNorm == "" {
+					continue
+				}
+				aToks := linguistics.Tokenize(aNorm)
+				for _, kw := range e.When {
+					kwNorm := strings.TrimSpace(linguistics.NormalizeText(kw))
+					if kwNorm == "" {
+						continue
+					}
+					if aNorm == kwNorm || (len(aToks) == 1 && aToks[0] == kwNorm) {
+						addIssue(e.Term, alias, kw, "self_word_in_when",
+							fmt.Sprintf("alias %q matches its own when:%q guard verbatim (silent no-op)", alias, kw))
+						continue
+					}
+					if !strings.Contains(kwNorm, " ") && len(aToks) > 1 && len(aToks) <= 4 &&
+						slices.Contains(aToks, kwNorm) && !aliasHasShorterBaseWithout(e, aToks, kwNorm) {
+						addIssue(e.Term, alias, kw, "self_word_in_when",
+							fmt.Sprintf("alias %q contains its own when:%q guard (silent no-op)", alias, kw))
+					}
+				}
+			}
+		}
+		// 2. same_stem_in_not_when: alias shares a normalized stem with its own NotWhen word (self-blocks).
+		if len(e.NotWhen) > 0 {
+			for _, alias := range e.Aliases {
+				aNorm := strings.TrimSpace(linguistics.NormalizeText(alias))
+				if aNorm == "" {
+					continue
+				}
+				aToks := linguistics.Tokenize(aNorm)
+				for _, kw := range e.NotWhen {
+					kwNorm := strings.TrimSpace(linguistics.NormalizeText(kw))
+					if kwNorm == "" {
+						continue
+					}
+					if strings.Contains(kwNorm, " ") {
+						if aNorm == kwNorm || containsPhraseBoundary(aNorm, kwNorm) {
+							addIssue(e.Term, alias, kw, "same_stem_in_not_when",
+								fmt.Sprintf("alias %q contains its own not_when:%q phrase and will self-block", alias, kw))
+						}
+						continue
+					}
+					kwStems := guardWordStems(kwNorm, langs)
+					for _, tok := range aToks {
+						if sharesGuardStem(tok, kwNorm, guardWordStems(tok, langs), kwStems) {
+							addIssue(e.Term, alias, kw, "same_stem_in_not_when",
+								fmt.Sprintf("alias %q shares stem with not_when:%q and will self-block", alias, kw))
+							break
+						}
+					}
+				}
+			}
+		}
+		// 3. unguarded_short_alias: <=3-rune alias with both When and NotWhen empty.
+		if len(e.When) == 0 && len(e.NotWhen) == 0 {
+			for _, alias := range e.Aliases {
+				aNorm := strings.TrimSpace(linguistics.NormalizeText(alias))
+				if aNorm == "" || strings.Contains(aNorm, " ") {
+					continue
+				}
+				if utf8.RuneCountInString(aNorm) <= 3 {
+					addIssue(e.Term, alias, "", "unguarded_short_alias",
+						fmt.Sprintf("short alias %q (<=3 runes) has neither when: nor not_when: guard", alias))
+				}
+			}
+		}
+	}
+	slices.SortFunc(gc.Issues, func(a, b GuardIssueRecord) int {
+		return cmp.Or(
+			cmp.Compare(a.Kind, b.Kind),
+			cmp.Compare(a.Term, b.Term),
+			cmp.Compare(a.Alias, b.Alias),
+			cmp.Compare(a.GuardWord, b.GuardWord),
+		)
+	})
+	gc.IssuesCount = len(gc.Issues)
+	return gc
+}
+
 // RunDoctor inspects ~/.englessias read-only without touching external configs.
 func RunDoctor(base string) DoctorReport {
-	root := config.ResolveBase(base)
+	return RunDoctorWithOptions(DoctorOptions{Base: base})
+}
+
+// RunDoctorWithOptions inspects ~/.englessias read-only with optional offline --ref and guard lint verification.
+func RunDoctorWithOptions(opts DoctorOptions) DoctorReport {
+	root := config.ResolveBase(opts.Base)
 	rep := DoctorReport{
 		GoVersion: runtime.Version(), DataDir: root, DataDirExists: pathExists(root),
 		ConfigExists: pathExists(filepath.Join(root, "config.json")), ZstdAvailable: ZstdAvailable(), Warnings: []string{},
@@ -494,15 +904,40 @@ func RunDoctor(base string) DoctorReport {
 		rep.ConfigValid = true
 	}
 	rep.AllowInlineMemory, rep.Languages, rep.Lexicon.Exists = cfg.AllowInlineMemory, cfg.Languages, pathExists(lexicon.Path(root))
+	var loadedEntries []lexicon.TermEntry
 	if entries, err := lexicon.Load(root, true); err != nil {
 		rep.Warnings = append(rep.Warnings, err.Error())
 	} else {
+		loadedEntries = entries
 		rep.Lexicon.Valid, rep.Lexicon.Terms = true, len(entries)
 		for _, e := range entries {
 			rep.Lexicon.Aliases += len(e.Aliases)
 		}
 		if len(entries) == 0 {
 			rep.Warnings = append(rep.Warnings, "Lexicon is empty. Run `englessias init --with-demo` or `englessias remember ...`.")
+		}
+	}
+	if opts.CheckRefs || opts.CheckGuards {
+		targetEntries := loadedEntries
+		if lp := strings.TrimSpace(opts.LexiconPath); lp != "" {
+			if parsed, err := lexicon.ParseFile(config.ExpandHome(lp)); err != nil {
+				rep.Warnings = append(rep.Warnings, fmt.Sprintf("failed reading lexicon %s: %v", lp, err))
+				targetEntries = nil
+			} else {
+				targetEntries = parsed
+			}
+		}
+		if opts.CheckRefs {
+			rep.RefCheck = checkLexiconRefs(targetEntries)
+			if rep.RefCheck.BrokenCount > 0 {
+				rep.Warnings = append(rep.Warnings, fmt.Sprintf("%d broken local --ref path(s) in lexicon", rep.RefCheck.BrokenCount))
+			}
+		}
+		if opts.CheckGuards {
+			rep.GuardCheck = checkLexiconGuards(targetEntries, effectiveLangs(nil, cfg.Languages))
+			if rep.GuardCheck.IssuesCount > 0 {
+				rep.Warnings = append(rep.Warnings, fmt.Sprintf("%d guard lint issue(s) in lexicon", rep.GuardCheck.IssuesCount))
+			}
 		}
 	}
 	if cfg.HistorySourcesInvalid {

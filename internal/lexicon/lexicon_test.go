@@ -174,3 +174,64 @@ func TestEntryKindRememberImportExportAndVocabTxt(t *testing.T) {
 		}
 	}
 }
+
+func TestImportReplacesNonEmptyGuardsAndPreservesEmpty(t *testing.T) {
+	dir := t.TempDir()
+
+	// Seed entry with initial when / not_when guards (including a stale self-blocking word).
+	initialTSV := strings.Join([]string{
+		"term\taliases\tmeaning\twhen\tnot_when",
+		"BuildQueue\tqueue\tInternal build queue service\tci, pipeline\tstale_block, legacy_word",
+	}, "\n") + "\n"
+	if _, err := ImportTSVText(initialTSV, dir, "import"); err != nil {
+		t.Fatalf("initial import failed: %v", err)
+	}
+
+	// 1. Re-import with updated not_when (and deduplicated/mixed-case when): must replace stale words cleanly.
+	updatedMD := `| Term | Aliases | Meaning | When | NotWhen |
+| --- | --- | --- | --- | --- |
+| BuildQueue | buildq | Internal build queue service | Deploy, deploy, Release | fresh_guard, Fresh_Guard |
+`
+	if _, err := ImportText(updatedMD, ".md", dir, "import"); err != nil {
+		t.Fatalf("updated markdown import failed: %v", err)
+	}
+	loaded, err := Load(dir, true)
+	if err != nil {
+		t.Fatalf("load after replacement failed: %v", err)
+	}
+	if len(loaded) != 1 {
+		t.Fatalf("expected 1 entry, got %d", len(loaded))
+	}
+	got := loaded[0]
+	wantWhen := []string{"deploy", "release"}
+	wantNotWhen := []string{"fresh_guard"}
+	if strings.Join(got.When, ",") != strings.Join(wantWhen, ",") {
+		t.Fatalf("When after replacement = %v, want %v", got.When, wantWhen)
+	}
+	if strings.Join(got.NotWhen, ",") != strings.Join(wantNotWhen, ",") {
+		t.Fatalf("NotWhen after replacement = %v, want %v (stale words must be removed)", got.NotWhen, wantNotWhen)
+	}
+
+	// 2. Re-import with empty when / not_when columns: must preserve existing guards unchanged.
+	partialTSV := strings.Join([]string{
+		"term\taliases\tmeaning\twhen\tnot_when",
+		"BuildQueue\tbq\tUpdated meaning text\t\t",
+	}, "\n") + "\n"
+	if _, err := ImportTSVText(partialTSV, dir, "import"); err != nil {
+		t.Fatalf("partial import failed: %v", err)
+	}
+	loaded2, err := Load(dir, true)
+	if err != nil {
+		t.Fatalf("load after partial import failed: %v", err)
+	}
+	got2 := loaded2[0]
+	if got2.Meaning != "Updated meaning text" {
+		t.Fatalf("expected updated meaning, got %q", got2.Meaning)
+	}
+	if strings.Join(got2.When, ",") != strings.Join(wantWhen, ",") {
+		t.Fatalf("When wiped on empty import: got %v, want %v", got2.When, wantWhen)
+	}
+	if strings.Join(got2.NotWhen, ",") != strings.Join(wantNotWhen, ",") {
+		t.Fatalf("NotWhen wiped on empty import: got %v, want %v", got2.NotWhen, wantNotWhen)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"hash/fnv"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -20,9 +21,12 @@ import (
 )
 
 const (
-	maxFullCorpusFiles = 50_000
-	maxCorrectionsOut  = 60
-	maxPhraseWordsTurn = 260
+	maxFullCorpusFiles    = 50_000
+	maxCorrectionsOut     = 60
+	maxPhraseWordsTurn    = 260
+	maxSampleUtterances   = 600
+	defaultControlCuesOut = 80
+	maxControlCuesOut     = 150
 )
 
 // ScanState records the last incremental scan checkpoint in scan_state.json.
@@ -96,17 +100,19 @@ type SearchTargetRecord struct {
 
 // CoverageStats summarizes how much of the discovered vocabulary is already covered by the loaded lexicon.
 type CoverageStats struct {
-	LexiconEntries      int `json:"lexicon_entries"`
-	TermsCovered        int `json:"terms_covered"`
-	TermsUncovered      int `json:"terms_uncovered"`
-	AcronymsCovered     int `json:"acronyms_covered"`
-	AcronymsUncovered   int `json:"acronyms_uncovered"`
-	PhrasesCovered      int `json:"phrases_covered"`
-	PhrasesUncovered    int `json:"phrases_uncovered"`
-	UtterancesCovered   int `json:"utterances_covered"`
-	UtterancesUncovered int `json:"utterances_uncovered"`
-	TargetsWithRef      int `json:"targets_with_ref"`
-	TargetsNeedingRef   int `json:"targets_needing_ref"`
+	LexiconEntries       int `json:"lexicon_entries"`
+	TermsCovered         int `json:"terms_covered"`
+	TermsUncovered       int `json:"terms_uncovered"`
+	AcronymsCovered      int `json:"acronyms_covered"`
+	AcronymsUncovered    int `json:"acronyms_uncovered"`
+	PhrasesCovered       int `json:"phrases_covered"`
+	PhrasesUncovered     int `json:"phrases_uncovered"`
+	UtterancesCovered    int `json:"utterances_covered"`
+	UtterancesUncovered  int `json:"utterances_uncovered"`
+	ControlCuesCovered   int `json:"control_cues_covered,omitempty"`
+	ControlCuesUncovered int `json:"control_cues_uncovered,omitempty"`
+	TargetsWithRef       int `json:"targets_with_ref"`
+	TargetsNeedingRef    int `json:"targets_needing_ref"`
 }
 
 type correctionRule struct {
@@ -252,9 +258,139 @@ func isValidPhraseToken(tok string) bool {
 
 const (
 	templateMinRunes    = 180
-	templatePrefixRunes = 70
-	templateMinSessions = 4
+	templatePrefixRunes     = 70
+	templateMinSessions     = 4
+	boilerplateTurnMinRunes = 120
+	boilerplateLineMinRunes = 20
+	boilerplateMinSessions  = 4
 )
+
+type boilerplateSeg struct {
+	text    string
+	segHash uint64 // non-zero iff normalized line/sentence has >= boilerplateLineMinRunes runes
+}
+
+func normalizeBoilerplateSegment(seg string) string {
+	norm := linguistics.NormalizeText(seg)
+	var b strings.Builder
+	b.Grow(len(norm))
+	lastSpace := true
+	inDigit := false
+	for _, r := range norm {
+		switch {
+		case unicode.IsLetter(r):
+			b.WriteRune(r)
+			lastSpace = false
+			inDigit = false
+		case unicode.IsDigit(r):
+			if !inDigit {
+				b.WriteByte('#')
+				inDigit = true
+			}
+			lastSpace = false
+		default:
+			inDigit = false
+			if !lastSpace {
+				b.WriteByte(' ')
+				lastSpace = true
+			}
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func hashBoilerplateText(norm string) uint64 {
+	if utf8.RuneCountInString(norm) < boilerplateLineMinRunes {
+		return 0
+	}
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(norm))
+	v := h.Sum64()
+	if v == 0 {
+		return 1
+	}
+	return v
+}
+
+// splitBoilerplateSentences splits a single line into sentences/header segments on '!', '?', '.' followed by
+// whitespace/EOF (without splitting numbered list prefixes like "1. " or decimals like "0.4"), and ':' / " - "
+// when the preceding header already has >= boilerplateLineMinRunes runes.
+func splitBoilerplateSentences(line string) []string {
+	var out []string
+	start := 0
+	var prevR rune
+	for i := 0; i < len(line); {
+		r, sz := utf8.DecodeRuneInString(line[i:])
+		nextIdx := i + sz
+		split := false
+		switch r {
+		case '!', '?':
+			split = true
+		case '.':
+			if !unicode.IsDigit(prevR) {
+				if nextIdx >= len(line) {
+					split = true
+				} else {
+					nr, _ := utf8.DecodeRuneInString(line[nextIdx:])
+					if unicode.IsSpace(nr) {
+						split = true
+					}
+				}
+			}
+		case ':':
+			if nextIdx < len(line) {
+				nr, _ := utf8.DecodeRuneInString(line[nextIdx:])
+				if unicode.IsSpace(nr) && utf8.RuneCountInString(strings.TrimSpace(line[start:i])) >= boilerplateLineMinRunes {
+					split = true
+				}
+			}
+		case '-', '—', '–':
+			if unicode.IsSpace(prevR) && nextIdx < len(line) {
+				nr, _ := utf8.DecodeRuneInString(line[nextIdx:])
+				if unicode.IsSpace(nr) && utf8.RuneCountInString(strings.TrimSpace(line[start:i])) >= boilerplateLineMinRunes {
+					split = true
+				}
+			}
+		}
+		if split {
+			if chunk := strings.TrimSpace(line[start:nextIdx]); chunk != "" {
+				out = append(out, chunk)
+			}
+			start = nextIdx
+		}
+		prevR = r
+		i = nextIdx
+	}
+	if start < len(line) {
+		if chunk := strings.TrimSpace(line[start:]); chunk != "" {
+			out = append(out, chunk)
+		}
+	}
+	return out
+}
+
+// splitBoilerplateSegments splits an already-cleaned long turn into line/sentence segments,
+// attaching FNV-1a 64-bit hashes for normalized lines/sentences >= 24 runes.
+func splitBoilerplateSegments(cleaned string) []boilerplateSeg {
+	if strings.TrimSpace(cleaned) == "" {
+		return nil
+	}
+	lines := strings.FieldsFunc(cleaned, func(r rune) bool { return r == '\n' || r == '\r' })
+	out := make([]boilerplateSeg, 0, len(lines))
+	for _, rawLine := range lines {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		for _, s := range splitBoilerplateSentences(line) {
+			out = append(out, boilerplateSeg{
+				text:    s,
+				segHash: hashBoilerplateText(normalizeBoilerplateSegment(s)),
+			})
+		}
+	}
+	return out
+}
 
 // isInstructionTemplatePrompt detects structured pasted instruction headers (e.g. "Правила: 1.", "Rules: 1.").
 func isInstructionTemplatePrompt(norm string) bool {
@@ -322,12 +458,9 @@ func isPhraseCandidateValid(words []string) bool {
 	return strongCount >= 2
 }
 
-// extractUserPhrasesFromRedacted extracts normalized 2-3 word candidate phrases from an already-redacted,
-// fence-stripped user message (avoids redundant RedactSensitive passes per turn).
-func extractUserPhrasesFromRedacted(redacted string) map[string]bool {
-	if strings.TrimSpace(redacted) == "" {
-		return nil
-	}
+// cleanRedactedForClauses strips redacted tags, XML tags, URLs, paths, UUIDs, and code-like inline spans
+// from an already-redacted turn, replacing removed spans with " | " so adjacent words never glue across gaps.
+func cleanRedactedForClauses(redacted string) string {
 	re := getAuditRe()
 	dre := getDiscoverRe()
 	cleaned := redacted
@@ -356,28 +489,36 @@ func extractUserPhrasesFromRedacted(redacted string) map[string]bool {
 			return " " + inner + " "
 		})
 	}
+	return cleaned
+}
 
+func extractUserPhrasesFromCleanedSegment(cleaned string, wordsSeen *int) map[string]bool {
+	if *wordsSeen >= maxPhraseWordsTurn || strings.TrimSpace(cleaned) == "" {
+		return nil
+	}
 	clauses := strings.FieldsFunc(cleaned, isClauseBreak)
-	out := make(map[string]bool)
-	wordsSeen := 0
+	var out map[string]bool
 	for _, cl := range clauses {
-		if wordsSeen >= maxPhraseWordsTurn {
+		if *wordsSeen >= maxPhraseWordsTurn {
 			break
 		}
 		norm := linguistics.NormalizeText(cl)
 		rawFields := strings.Fields(norm)
 		var toks []string
 		for _, f := range rawFields {
-			if wordsSeen >= maxPhraseWordsTurn {
+			if *wordsSeen >= maxPhraseWordsTurn {
 				break
 			}
-			wordsSeen++
+			*wordsSeen++
 			w := strings.TrimFunc(f, func(r rune) bool {
 				return !unicode.IsLetter(r) && !unicode.IsDigit(r)
 			})
 			if w == "" || !isValidPhraseToken(w) {
 				// Break sequence at code/invalid tokens so phrases never glue across stripped identifiers.
 				if len(toks) >= 2 {
+					if out == nil {
+						out = make(map[string]bool)
+					}
 					collectNgrams(out, toks)
 				}
 				toks = toks[:0]
@@ -386,8 +527,26 @@ func extractUserPhrasesFromRedacted(redacted string) map[string]bool {
 			toks = append(toks, w)
 		}
 		if len(toks) >= 2 {
+			if out == nil {
+				out = make(map[string]bool)
+			}
 			collectNgrams(out, toks)
 		}
+	}
+	return out
+}
+
+// extractUserPhrasesFromRedacted extracts normalized 2-3 word candidate phrases from an already-redacted,
+// fence-stripped user message (avoids redundant RedactSensitive passes per turn).
+func extractUserPhrasesFromRedacted(redacted string) map[string]bool {
+	if strings.TrimSpace(redacted) == "" {
+		return nil
+	}
+	cleaned := cleanRedactedForClauses(redacted)
+	ws := 0
+	out := extractUserPhrasesFromCleanedSegment(cleaned, &ws)
+	if out == nil {
+		return make(map[string]bool)
 	}
 	return out
 }
@@ -1142,6 +1301,624 @@ func rankShortUtterances(
 		rec := RecurringPhraseRecord{Phrase: u, Sessions: len(sm)}
 		if !redact && len(uttExamples[u]) > 0 {
 			rec.Examples = uttExamples[u]
+		}
+		out = append(out, rec)
+	}
+	slices.SortFunc(out, func(a, b RecurringPhraseRecord) int {
+		return cmp.Or(
+			cmp.Compare(b.Sessions, a.Sessions),
+			cmp.Compare(strings.Count(b.Phrase, " "), strings.Count(a.Phrase, " ")),
+			cmp.Compare(a.Phrase, b.Phrase),
+		)
+	})
+	if topN > 0 && len(out) > topN {
+		out = out[:topN]
+	}
+	return out
+}
+
+func isValidShortUtterancePoolWords(words []string) bool {
+	n := len(words)
+	if n < 1 || n > 8 {
+		return false
+	}
+	if n == 1 {
+		w := words[0]
+		if utf8.RuneCountInString(w) < 3 {
+			return false
+		}
+		if shortUtteranceStop1[w] || phraseFunctionWords[w] {
+			return false
+		}
+		return !privacy.ContainsSensitiveData(w)
+	}
+	allSame := true
+	for i := 1; i < n; i++ {
+		if words[i] != words[0] {
+			allSame = false
+			break
+		}
+	}
+	if allSame {
+		return false
+	}
+	hasContent := false
+	for _, w := range words {
+		if !phraseFunctionWords[w] {
+			hasContent = true
+			break
+		}
+	}
+	if !hasContent {
+		return false
+	}
+	phrase := strings.Join(words, " ")
+	if shortUtteranceIgnoreMulti[phrase] || phraseIgnoreExact[phrase] || privacy.ContainsSensitiveData(phrase) {
+		return false
+	}
+	return true
+}
+
+// extractShortUtterancePoolFromRedacted returns a clean, normalized 1-8 word live user utterance
+// suitable for downstream semantic clustering, skipping paths/URLs/code/secrets/keepalives/fillers.
+func extractShortUtterancePoolFromRedacted(redacted string) string {
+	trimmed := strings.TrimSpace(redacted)
+	if trimmed == "" || len(trimmed) > 320 || utf8.RuneCountInString(trimmed) > 160 {
+		return ""
+	}
+	if strings.ContainsAny(trimmed, "\n\r\t<>/\\`@={}[]|~$") ||
+		strings.Contains(trimmed, "<REDACTED:") ||
+		strings.Contains(trimmed, "://") ||
+		strings.Contains(strings.ToLower(trimmed), "keepalive") ||
+		privacy.ContainsSensitiveData(trimmed) {
+		return ""
+	}
+	norm := linguistics.NormalizeText(trimmed)
+	rawFields := strings.Fields(norm)
+	if len(rawFields) == 0 || len(rawFields) > 12 {
+		return ""
+	}
+	words := make([]string, 0, len(rawFields))
+	for _, f := range rawFields {
+		if strings.HasPrefix(f, "--") {
+			return ""
+		}
+		w := strings.TrimFunc(f, func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+		})
+		if w == "" {
+			continue
+		}
+		for _, r := range w {
+			if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '\'' && r != '’' {
+				return ""
+			}
+		}
+		if !isValidPhraseToken(w) {
+			return ""
+		}
+		words = append(words, w)
+		if len(words) > 8 {
+			return ""
+		}
+	}
+	if !isValidShortUtterancePoolWords(words) {
+		return ""
+	}
+	return strings.Join(words, " ")
+}
+
+func shortUtteranceSampleWordTier(sessions, wordCount int) int {
+	if sessions >= 2 {
+		return 0
+	}
+	switch {
+	case wordCount >= 2 && wordCount <= 6:
+		return 0
+	case wordCount >= 7:
+		return 1
+	default:
+		return 2
+	}
+}
+
+func rankShortUtteranceSample(uttSess map[string]map[int]bool, maxOut int) []RecurringPhraseRecord {
+	if len(uttSess) == 0 {
+		return nil
+	}
+	out := make([]RecurringPhraseRecord, 0, len(uttSess))
+	for u, sm := range uttSess {
+		if len(sm) < 1 {
+			continue
+		}
+		out = append(out, RecurringPhraseRecord{Phrase: u, Sessions: len(sm)})
+	}
+	slices.SortFunc(out, func(a, b RecurringPhraseRecord) int {
+		wa := strings.Count(a.Phrase, " ") + 1
+		wb := strings.Count(b.Phrase, " ") + 1
+		return cmp.Or(
+			cmp.Compare(b.Sessions, a.Sessions),
+			cmp.Compare(shortUtteranceSampleWordTier(a.Sessions, wa), shortUtteranceSampleWordTier(b.Sessions, wb)),
+			cmp.Compare(wa, wb),
+			cmp.Compare(a.Phrase, b.Phrase),
+		)
+	})
+	if maxOut > 0 && len(out) > maxOut {
+		out = out[:maxOut]
+	}
+	return out
+}
+
+// ---- Generic Structural Control-Language & Behavioral-Directive Detector (--control-cues) ----
+
+var (
+	// Closed-class grammatical boundary, negation, restriction, quantifier, and modal starters
+	// that introduce behavioral / autonomy / mode clauses (2-5 words, >=2 live sessions).
+	controlLeadStrong = linguistics.WordSet(
+		"без пока не ни чтобы чтоб только вместо кроме один одна одно одним одной " +
+			"давай давайте надо нужно нельзя можно сразу " +
+			"without don't do never no not only just instead before after until wait " +
+			"keep stop one step end hands plain high think plan dig go skip avoid",
+	)
+
+	// Closed-class prepositions that can introduce short mode/manner clauses when paired with a non-routine noun.
+	controlLeadPrep = linguistics.WordSet(
+		"в во на по с со под до от за из при через " +
+			"in on at by from with",
+	)
+
+	// Mid-clause restriction/boundary triggers scanned inside clauses of <=8 words.
+	controlMidTriggers = linguistics.WordSet(
+		"без пока чтобы чтоб только не вместо кроме один одна одно одним одной " +
+			"without don't do never only instead step end",
+	)
+
+	// Boundary/restriction leads that form valid 2-word control phrases with a personal pronoun or modal.
+	controlPronounBoundaryLeads = linguistics.WordSet(
+		"без не только кроме вместо without only never instead",
+	)
+	controlBoundaryTargets = linguistics.WordSet(
+		"меня нас него нее них себя надо нужно стоит me us them",
+	)
+
+	// Generic A1/A2 lead verbs for 2-word [verb] [modifier] clauses (surfaces the trailing modifier in Shape B).
+	controlGenericLeadVerbs = linguistics.WordSet(
+		"давай давайте сделай сделать делай пиши напиши ответь отвечай объясни покажи работай иди смотри " +
+			"go be keep make do write answer explain show work dig think stay",
+	)
+
+	// Trailing closed-class words (demonstratives, possessives, particles, auxiliaries) that cannot end a control cue.
+	controlTrailDeny = linguistics.WordSet(
+		"этот эта это эти этого этому этим этой эту этих этом " +
+			"тот та то те того тому тем той ту тех том " +
+			"мой моя мое мои твой твоя твое твои наш наша наше наши ваш ваша ваше ваши свой своя свое свои " +
+			"какой какая какое какие который которая которое которые кто что где куда откуда когда как же бы ли уже еще вот ну " +
+			"this that these those my your our their his her its it so is are was were be do does did will would can could should " +
+			"the a an to of for in on at with from by and or but if not don't",
+	)
+
+	// Routine generic chat/dev object nouns excluded from bare [preposition + noun] 2-grams.
+	controlPrepNounDeny = linguistics.WordSet(
+		"файл файле файла файлы файлах файлом код коде кода проект проекте проекта чате чат чата чатах " +
+			"окне окно строке строку папке папку директории сервере сервер базе базу таблице скрипте тесте тестах " +
+			"логе логах ветке коммите репозитории интерфейсе браузере терминале консоли системе памяти диске сети " +
+			"списке документе сообщении ответе запросе задаче русском английском целом общем рамках принципе итоге " +
+			"числе начале конце случае момент " +
+			"file files code repo project folder dir directory server database db table script test tests log logs " +
+			"branch commit chat window line browser terminal console system memory disk network list doc message " +
+			"response request task general fact case order english russian",
+	)
+
+	// Generic non-directive nouns/modals/parentheticals/time words excluded from Shape B 1-word cues.
+	controlSingleWordDeny = linguistics.WordSet(
+		"файл файлы файла файле проект проекта проекте задача задачу задачи вопрос вопросы ответ ответы " +
+			"ошибка ошибку ошибки проблема проблему список текст данные данных работа работу работы время место " +
+			"вариант варианты результат пример примеры статус версия версию сервер сервере скрипт скрипты " +
+			"таблица таблицу папка папку ветка ветку коммит тесты тест логи логов браузер система систему память " +
+			"пользователь клиент сайт страница кнопка экран окно меню ссылка ссылку письмо письма почта почту " +
+			"видео аудио фото картинка документ отчет план идея тема тему цель смысл причина решение число поиск " +
+			"правда кстати вроде может будет было была были есть нету надо нужно можно нельзя хочу нужен нужна нужны " +
+			"должен должна должны сегодня вчера завтра утром вечером ночью чтоб вместо кроме один одна одно одним одной " +
+			"слушай слушайте возможно наверное наверно понимаешь понимаете поэтому потому получается странно " +
+			"ничего остальное проч прочее прочего видимо значит впрочем однако причем стало стал стала стали " +
+			"больше меньше лучше хуже бывает открытые " +
+			"file files project task tasks question answer error errors issue issues problem list text data " +
+			"work time option options result results example status version server script table folder branch " +
+			"commit test tests logs browser system memory user client site page button screen window menu link " +
+			"email mail video audio photo image document report plan idea topic goal reason today yesterday tomorrow " +
+			"never instead until hands plain number search open sources listen actually basically probably maybe " +
+			"perhaps however therefore because seems weird strange nothing anything something everything",
+	)
+
+	// Generic discourse fillers and descriptive status phrases excluded from Shape A control cues.
+	controlIgnorePhrases = map[string]bool{
+		"я не знаю": true, "на русском": true, "в чате": true, "в этом": true, "с этим": true, "для того": true,
+		"так как": true, "потому что": true, "то что": true, "в том": true, "о том": true,
+		"к тому": true, "из за": true, "уже есть": true, "все равно": true,
+		"скорее всего": true, "на самом": true, "по факту": true, "в любом случае": true,
+		"на всякий случай": true, "с другой стороны": true, "в конце концов": true,
+		"не знаю": true, "не уверен": true, "не помню": true, "не вижу": true,
+		"не работает": true, "не получается": true, "не могу": true, "не смог": true, "не было": true,
+		"не будет": true, "не стал": true, "не дает": true, "не нашел": true, "не находит": true,
+		"не выходит": true, "не хватает": true, "не подходит": true,
+		"in general": true, "by the way": true, "i think": true, "i don't know": true, "i do not know": true,
+		"in fact": true, "for example": true, "for now": true, "in case": true, "in order": true,
+		"not sure": true, "don't know": true, "do not know": true, "does not work": true, "doesn't work": true,
+		"didn't work": true, "not working": true, "can you": true, "could you": true, "would you": true,
+		"do you": true, "what is": true, "where is": true, "how to": true, "how do": true, "why is": true,
+		"why does": true,
+	}
+)
+
+// isControlClauseBreak splits text into clauses while preserving apostrophes inside contractions (e.g. "don't").
+func isControlClauseBreak(r rune) bool {
+	switch r {
+	case '.', ',', ';', ':', '!', '?', '(', ')', '[', ']', '{', '}', '/', '\\', '|', '"', '«', '»', '—', '–', '\n', '\r', '\t':
+		return true
+	}
+	return false
+}
+
+// isValidControlToken accepts clean single-script alphabetic tokens (allowing one internal hyphen or apostrophe).
+func isValidControlToken(tok string) bool {
+	rl := utf8.RuneCountInString(tok)
+	if rl < 1 || rl > 24 {
+		return false
+	}
+	var hasLat, hasCyr, hasOtherLetter bool
+	sepCount := 0
+	var prev rune
+	for i, r := range tok {
+		switch {
+		case unicode.IsLetter(r):
+			switch {
+			case (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z'):
+				hasLat = true
+			case unicode.In(r, unicode.Cyrillic):
+				hasCyr = true
+			default:
+				hasOtherLetter = true
+			}
+		case r == '-' || r == '\'':
+			if i == 0 || i+utf8.RuneLen(r) == len(tok) || prev == '-' || prev == '\'' {
+				return false
+			}
+			sepCount++
+			if sepCount > 1 {
+				return false
+			}
+		default:
+			return false
+		}
+		prev = r
+	}
+	if !(hasLat || hasCyr || hasOtherLetter) {
+		return false
+	}
+	if hasLat && hasCyr {
+		return false
+	}
+	return true
+}
+
+func isValidControlSingleWord(w string) bool {
+	if utf8.RuneCountInString(w) < 4 || strings.ContainsRune(w, '\'') {
+		return false
+	}
+	if phraseFunctionWords[w] || shortUtteranceStop1[w] || discourseFillers[w] ||
+		routineTechWords[w] || extraRoutineSearchWords[w] || shellNonSearchBins[w] ||
+		controlSingleWordDeny[w] || controlLeadPrep[w] || controlGenericLeadVerbs[w] {
+		return false
+	}
+	return !privacy.ContainsSensitiveData(w)
+}
+
+func isValidControlPhrase(words []string, prepStart bool) bool {
+	n := len(words)
+	if n < 2 || n > 5 {
+		return false
+	}
+	first, last := words[0], words[n-1]
+	if phraseLeadConj[first] || phraseTrailEnd[last] || controlTrailDeny[last] {
+		return false
+	}
+	// Reject repeated identical words ("да да", "no no").
+	allSame := true
+	for i := 1; i < n; i++ {
+		if words[i] != first {
+			allSame = false
+			break
+		}
+	}
+	if allSame {
+		return false
+	}
+	if prepStart && n == 2 {
+		if controlPrepNounDeny[last] || phraseFunctionWords[last] ||
+			routineTechWords[last] || extraRoutineSearchWords[last] || shellNonSearchBins[last] ||
+			utf8.RuneCountInString(last) < 3 {
+			return false
+		}
+	}
+	if !prepStart && n == 2 {
+		if shortUtteranceStop1[last] || (phraseFunctionWords[first] && discourseFillers[last]) {
+			return false
+		}
+	}
+	// Require at least one content word, or an explicit boundary-lead + personal pronoun/modal pair.
+	hasContent := false
+	for _, w := range words {
+		if !phraseFunctionWords[w] && !routineTechWords[w] && !extraRoutineSearchWords[w] && !shellNonSearchBins[w] {
+			hasContent = true
+			break
+		}
+	}
+	if !hasContent {
+		if !(n == 2 && controlPronounBoundaryLeads[first] && controlBoundaryTargets[last] && utf8.RuneCountInString(last) >= 2) {
+			return false
+		}
+	}
+	// For 3+ word phrases, ensure not purely tech/routine glue.
+	if n >= 3 {
+		nonFunc := 0
+		for _, w := range words {
+			if !phraseFunctionWords[w] {
+				nonFunc++
+			}
+		}
+		if nonFunc < 1 {
+			return false
+		}
+	}
+	phrase := strings.Join(words, " ")
+	if controlIgnorePhrases[phrase] || phraseIgnoreExact[phrase] || shortUtteranceIgnoreMulti[phrase] ||
+		privacy.ContainsSensitiveData(phrase) {
+		return false
+	}
+	return true
+}
+
+func emitControlPhrase(dst map[string]bool, words []string, prepStart bool) {
+	if isValidControlPhrase(words, prepStart) {
+		dst[strings.Join(words, " ")] = true
+	}
+}
+
+func tokenizeControlText(cleaned string, wordsSeen *int) [][]string {
+	if *wordsSeen >= maxPhraseWordsTurn || strings.TrimSpace(cleaned) == "" {
+		return nil
+	}
+	// Strip JSON-like key-value fragments ("key": ...) so schema templates do not emit control cues.
+	if strings.Contains(cleaned, "\":") {
+		cleaned = strings.ReplaceAll(cleaned, "\":", " | ")
+	}
+	clauses := strings.FieldsFunc(cleaned, isControlClauseBreak)
+	var runs [][]string
+	for _, cl := range clauses {
+		if *wordsSeen >= maxPhraseWordsTurn {
+			break
+		}
+		norm := linguistics.NormalizeText(cl)
+		rawFields := strings.Fields(norm)
+		var run []string
+		for _, f := range rawFields {
+			if *wordsSeen >= maxPhraseWordsTurn {
+				break
+			}
+			*wordsSeen++
+			f = strings.ReplaceAll(f, "’", "'")
+			if strings.HasPrefix(f, "--") {
+				if len(run) > 0 {
+					runs = append(runs, run)
+					run = nil
+				}
+				continue
+			}
+			w := strings.TrimFunc(f, func(r rune) bool {
+				return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+			})
+			if w == "" || !isValidControlToken(w) {
+				if len(run) > 0 {
+					runs = append(runs, run)
+					run = nil
+				}
+				continue
+			}
+			run = append(run, w)
+		}
+		if len(run) > 0 {
+			runs = append(runs, run)
+		}
+	}
+	return runs
+}
+
+func emitControlCuesFromRun(out map[string]bool, words []string, runIdx, totalRuns int, allowShortShapes bool) {
+	n := len(words)
+	if n == 0 {
+		return
+	}
+	// Shape B: single-word directive / modifier / mode cues from short 1-3 word clauses in conversational turns.
+	// Skip single-word mid-sentence parentheticals (runIdx strictly inside a multi-clause message).
+	if allowShortShapes {
+		if n == 1 {
+			if (runIdx == 0 || runIdx == totalRuns-1) && isValidControlSingleWord(words[0]) {
+				out[words[0]] = true
+			}
+			return
+		}
+		if n <= 3 {
+			if isValidControlSingleWord(words[0]) {
+				out[words[0]] = true
+			}
+			if n == 2 && controlGenericLeadVerbs[words[0]] && isValidControlSingleWord(words[1]) {
+				out[words[1]] = true
+			}
+		}
+	} else if n == 1 {
+		return
+	}
+
+	// Shape A: 2-5 word boundary / mode / style clauses and standalone 2-4 word clauses.
+	first := words[0]
+	isStrongStart := controlLeadStrong[first]
+	isPrepStart := controlLeadPrep[first]
+
+	if isStrongStart {
+		if n <= 5 {
+			emitControlPhrase(out, words, false)
+		}
+		if n >= 3 && n <= 8 {
+			emitControlPhrase(out, words[:2], false)
+			emitControlPhrase(out, words[:3], false)
+		}
+	} else if isPrepStart && allowShortShapes {
+		if n == 2 {
+			emitControlPhrase(out, words, true)
+		} else if n <= 4 {
+			emitControlPhrase(out, words[:2], true)
+			emitControlPhrase(out, words, false)
+		}
+	} else if allowShortShapes && n <= 4 {
+		// Standalone 2-4 word clause (requires >=3 distinct live sessions during ranking).
+		emitControlPhrase(out, words, false)
+	}
+
+	// Mid-clause boundary/restriction triggers and clause-final mode prepositions inside short clauses (<=8 words).
+	if n >= 3 && n <= 8 {
+		for i := 1; i < n-1; i++ {
+			w := words[i]
+			if controlMidTriggers[w] {
+				rem := n - i
+				if rem >= 2 && rem <= 5 {
+					emitControlPhrase(out, words[i:], false)
+				}
+				emitControlPhrase(out, words[i:i+2], false)
+				if i+3 <= n && (words[i+1] == "не" || words[i+1] == "not" || words[i+1] == "by" || words[i+1] == "to") {
+					emitControlPhrase(out, words[i:i+3], false)
+				}
+			}
+		}
+		if allowShortShapes && n <= 6 && controlLeadPrep[words[n-2]] {
+			emitControlPhrase(out, words[n-2:], true)
+		}
+	}
+}
+
+// extractControlCuesBySegments extracts control cues attributed to each pre-split boilerplate segment,
+// preserving whole-turn word-count gating (allowShortShapes) and boundary runIdx semantics.
+func extractControlCuesBySegments(redacted string, segs []boilerplateSeg) []map[string]bool {
+	trimmed := strings.TrimSpace(redacted)
+	if trimmed == "" || len(segs) == 0 || strings.Contains(strings.ToLower(trimmed), "keepalive") {
+		return nil
+	}
+	type taggedRun struct {
+		words  []string
+		segIdx int
+	}
+	var runs []taggedRun
+	wordsSeen := 0
+	for i, seg := range segs {
+		if wordsSeen >= maxPhraseWordsTurn {
+			break
+		}
+		for _, r := range tokenizeControlText(seg.text, &wordsSeen) {
+			runs = append(runs, taggedRun{words: r, segIdx: i})
+		}
+	}
+	if len(runs) == 0 {
+		return nil
+	}
+	allowShortShapes := wordsSeen <= 40
+	perSeg := make([]map[string]bool, len(segs))
+	for runIdx, tr := range runs {
+		dst := perSeg[tr.segIdx]
+		if dst == nil {
+			dst = make(map[string]bool)
+		}
+		emitControlCuesFromRun(dst, tr.words, runIdx, len(runs), allowShortShapes)
+		if len(dst) > 0 {
+			perSeg[tr.segIdx] = dst
+		}
+	}
+	return perSeg
+}
+
+// extractControlCuesFromRedacted extracts generic structural RU+EN behavioral directives,
+// mode/boundary clauses (Shape A, 2-5 words), and single-word control cues (Shape B, 1 word)
+// from an already-redacted, fence-stripped user turn without extra RedactSensitive passes.
+func extractControlCuesFromRedacted(redacted string) map[string]bool {
+	trimmed := strings.TrimSpace(redacted)
+	if trimmed == "" || strings.Contains(strings.ToLower(trimmed), "keepalive") {
+		return nil
+	}
+	cleaned := cleanRedactedForClauses(trimmed)
+	wordsSeen := 0
+	runs := tokenizeControlText(cleaned, &wordsSeen)
+	if len(runs) == 0 {
+		return nil
+	}
+	allowShortShapes := wordsSeen <= 40
+	out := make(map[string]bool)
+	for runIdx, words := range runs {
+		emitControlCuesFromRun(out, words, runIdx, len(runs), allowShortShapes)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func controlCueMinSessions(cue string) int {
+	first, _, hasSpace := strings.Cut(cue, " ")
+	if !hasSpace {
+		return 3 // Shape B: single-word directive / modifier cue
+	}
+	if controlLeadStrong[first] || controlLeadPrep[first] {
+		return 2 // Shape A: boundary / mode / restriction lead clause (2-5 words)
+	}
+	return 3 // Shape A: standalone short clause (2-4 words)
+}
+
+func rankControlCues(
+	cueSess map[string]map[int]bool,
+	cueExamples map[string][]string,
+	redact bool,
+	topN int,
+) []RecurringPhraseRecord {
+	counts := make(map[string]int)
+	for cue, sm := range cueSess {
+		if len(sm) >= controlCueMinSessions(cue) {
+			counts[cue] = len(sm)
+		}
+	}
+	if len(counts) == 0 {
+		return nil
+	}
+	// Deduplicate shorter phrases subsumed by a longer contiguous phrase with identical session count.
+	subsumed := make(map[string]bool)
+	for cue, cnt := range counts {
+		parts := strings.Split(cue, " ")
+		if len(parts) < 3 {
+			continue
+		}
+		for subLen := 2; subLen < len(parts); subLen++ {
+			for i := 0; i+subLen <= len(parts); i++ {
+				sub := strings.Join(parts[i:i+subLen], " ")
+				if counts[sub] == cnt {
+					subsumed[sub] = true
+				}
+			}
+		}
+	}
+	out := make([]RecurringPhraseRecord, 0, len(counts))
+	for cue, cnt := range counts {
+		if subsumed[cue] {
+			continue
+		}
+		rec := RecurringPhraseRecord{Phrase: cue, Sessions: cnt}
+		if !redact && len(cueExamples[cue]) > 0 {
+			rec.Examples = cueExamples[cue]
 		}
 		out = append(out, rec)
 	}

@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/rfc1180/englessias/internal/lexicon"
 )
 
 func TestCLISmokeAndHookFailOpen(t *testing.T) {
@@ -678,5 +680,235 @@ func TestCLIAuditAndScanUncoveredFlags(t *testing.T) {
 	rc = run([]string{"audit", "--source", glob, "--uncovered", "--lexicon", filepath.Join(dir, "missing.json")}, strings.NewReader(""), &out, &errBuf)
 	if rc == 0 {
 		t.Fatalf("expected error on missing --lexicon path")
+	}
+}
+
+func TestCLISampleUtterancesDoctorCheckRefsAndImpactHygiene(t *testing.T) {
+	dir := t.TempDir()
+	home := filepath.Join(dir, "englessias_home")
+	t.Setenv("ENGLESSIAS_HOME", home)
+
+	sessDir := filepath.Join(dir, "sessions")
+	if err := os.MkdirAll(sessDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s1 := filepath.Join(sessDir, "s1.jsonl")
+	s2 := filepath.Join(sessDir, "s2.jsonl")
+	lines1 := `{"role":"user","timestamp":"2026-12-10T10:00:00Z","content":"check build logs"}` + "\n" +
+		`{"role":"assistant","timestamp":"2026-12-10T10:00:02Z","content":"Ok."}` + "\n" +
+		`{"role":"user","timestamp":"2026-12-10T10:00:10Z","content":"refresh local index"}` + "\n" +
+		`{"role":"assistant","timestamp":"2026-12-10T10:00:12Z","content":"Done."}` + "\n"
+	lines2 := `{"role":"user","timestamp":"2026-12-10T11:00:00Z","content":"check build logs"}` + "\n" +
+		`{"role":"assistant","timestamp":"2026-12-10T11:00:02Z","content":"Ok."}` + "\n"
+	if err := os.WriteFile(s1, []byte(lines1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s2, []byte(lines2), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	glob := filepath.Join(sessDir, "*.jsonl")
+
+	var out, errBuf bytes.Buffer
+	// 1. audit --sample-utterances N --json
+	rc := run([]string{"audit", "--source", glob, "--full", "--sample-utterances", "20", "--json"}, strings.NewReader(""), &out, &errBuf)
+	if rc != 0 {
+		t.Fatalf("audit --sample-utterances failed: rc=%d err=%q", rc, errBuf.String())
+	}
+	if !strings.Contains(out.String(), `"short_utterance_sample"`) || !strings.Contains(out.String(), `"check build logs"`) || !strings.Contains(out.String(), `"refresh local index"`) {
+		t.Fatalf("audit --sample-utterances JSON missing expected utterances:\n%s", out.String())
+	}
+
+	// 2. scan --sample-utterances N --json
+	out.Reset()
+	errBuf.Reset()
+	rc = run([]string{"scan", "--source", glob, "--sample-utterances", "20", "--json"}, strings.NewReader(""), &out, &errBuf)
+	if rc != 0 {
+		t.Fatalf("scan --sample-utterances failed: rc=%d err=%q", rc, errBuf.String())
+	}
+	if !strings.Contains(out.String(), `"short_utterance_sample"`) || !strings.Contains(out.String(), `"check build logs"`) {
+		t.Fatalf("scan --sample-utterances JSON missing expected utterances:\n%s", out.String())
+	}
+
+	// 3. audit --sample-utterances N --redact --json suppresses short_utterance_sample
+	out.Reset()
+	errBuf.Reset()
+	rc = run([]string{"audit", "--source", glob, "--full", "--sample-utterances", "20", "--redact", "--json"}, strings.NewReader(""), &out, &errBuf)
+	if rc != 0 {
+		t.Fatalf("audit --redact --sample-utterances failed: rc=%d err=%q", rc, errBuf.String())
+	}
+	if strings.Contains(out.String(), `"short_utterance_sample"`) {
+		t.Fatalf("expected short_utterance_sample omitted under --redact:\n%s", out.String())
+	}
+
+	// 4. doctor --check-refs (valid then with broken ref)
+	validRef := filepath.Join(dir, "spec.md")
+	if err := os.WriteFile(validRef, []byte("spec\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errBuf.Reset()
+	if rc := run([]string{"init"}, strings.NewReader(""), &out, &errBuf); rc != 0 {
+		t.Fatalf("init failed: rc=%d err=%q", rc, errBuf.String())
+	}
+	out.Reset()
+	errBuf.Reset()
+	if rc := run([]string{"remember", "spec_doc", "local spec", "--ref", validRef}, strings.NewReader(""), &out, &errBuf); rc != 0 {
+		t.Fatalf("remember valid ref failed: rc=%d err=%q", rc, errBuf.String())
+	}
+	out.Reset()
+	errBuf.Reset()
+	if rc := run([]string{"remember", "remote_doc", "remote spec", "--ref", "https://example.invalid/doc"}, strings.NewReader(""), &out, &errBuf); rc != 0 {
+		t.Fatalf("remember remote ref failed: rc=%d err=%q", rc, errBuf.String())
+	}
+	out.Reset()
+	errBuf.Reset()
+	if rc := run([]string{"doctor", "--check-refs"}, strings.NewReader(""), &out, &errBuf); rc != 0 {
+		t.Fatalf("doctor --check-refs (all valid) failed: rc=%d err=%q", rc, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "All 1 local --ref paths valid (1 remote skipped)") {
+		t.Fatalf("unexpected doctor --check-refs valid summary:\n%s", out.String())
+	}
+
+	// Add broken ref and re-check both text and JSON
+	missingRef := filepath.Join(dir, "gone.md")
+	out.Reset()
+	errBuf.Reset()
+	if rc := run([]string{"remember", "broken_doc", "missing spec", "--ref", missingRef}, strings.NewReader(""), &out, &errBuf); rc != 0 {
+		t.Fatalf("remember broken ref failed: rc=%d err=%q", rc, errBuf.String())
+	}
+	out.Reset()
+	errBuf.Reset()
+	if rc := run([]string{"doctor", "--check-refs"}, strings.NewReader(""), &out, &errBuf); rc != 0 {
+		t.Fatalf("doctor --check-refs (broken) should exit 0: rc=%d err=%q", rc, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "Broken --ref paths:") || !strings.Contains(out.String(), "broken_doc") || !strings.Contains(out.String(), "[not_found]") {
+		t.Fatalf("unexpected doctor --check-refs broken text output:\n%s", out.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if rc := run([]string{"doctor", "--check-refs", "--json"}, strings.NewReader(""), &out, &errBuf); rc != 0 {
+		t.Fatalf("doctor --check-refs --json failed: rc=%d err=%q", rc, errBuf.String())
+	}
+	if !strings.Contains(out.String(), `"ref_check"`) || !strings.Contains(out.String(), `"broken_count": 1`) || !strings.Contains(out.String(), `"remote_skipped": 1`) {
+		t.Fatalf("unexpected doctor --check-refs --json output:\n%s", out.String())
+	}
+}
+
+func TestCLIAuditAndScanControlCues(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ENGLESSIAS_DIR", filepath.Join(dir, "state"))
+	t.Setenv("HOME", dir)
+
+	chatsDir := filepath.Join(dir, "chats")
+	if err := os.MkdirAll(chatsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prompts := []string{
+		"Don't touch staging, work without asking",
+		"Don't touch prod, run without asking",
+		"Don't touch config, proceed without asking",
+	}
+	for i, name := range []string{"c1.jsonl", "c2.jsonl", "c3.jsonl"} {
+		digit := string(rune('0' + i))
+		body := strings.Join([]string{
+			`{"role":"user","timestamp":"2026-12-14T10:0` + digit + `:00Z","content":"` + prompts[i] + `"}`,
+			`{"role":"assistant","timestamp":"2026-12-14T10:0` + digit + `:01Z","content":"ok"}`,
+			`{"role":"user","timestamp":"2026-12-14T10:0` + digit + `:02Z","content":"Rethink"}`,
+			`{"role":"assistant","timestamp":"2026-12-14T10:0` + digit + `:03Z","content":"ok"}`,
+		}, "\n") + "\n"
+		if err := os.WriteFile(filepath.Join(chatsDir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	glob := filepath.Join(chatsDir, "*.jsonl")
+
+	// 1. audit --control-cues --json
+	var out, errBuf bytes.Buffer
+	if rc := run([]string{"audit", "--source", glob, "--full", "--control-cues", "--json"}, strings.NewReader(""), &out, &errBuf); rc != 0 {
+		t.Fatalf("audit --control-cues failed: rc=%d err=%q", rc, errBuf.String())
+	}
+	if !strings.Contains(out.String(), `"control_language_cues"`) || !strings.Contains(out.String(), `"don't touch"`) || !strings.Contains(out.String(), `"rethink"`) {
+		t.Fatalf("audit --control-cues JSON missing expected cues:\n%s", out.String())
+	}
+
+	// 2. scan --control-cues --json
+	out.Reset()
+	errBuf.Reset()
+	if rc := run([]string{"scan", "--source", glob, "--control-cues", "--json"}, strings.NewReader(""), &out, &errBuf); rc != 0 {
+		t.Fatalf("scan --control-cues failed: rc=%d err=%q", rc, errBuf.String())
+	}
+	if !strings.Contains(out.String(), `"control_language_cues"`) || !strings.Contains(out.String(), `"without asking"`) {
+		t.Fatalf("scan --control-cues JSON missing expected cues:\n%s", out.String())
+	}
+
+	// 3. audit --control-cues --redact --json suppresses control_language_cues
+	out.Reset()
+	errBuf.Reset()
+	if rc := run([]string{"audit", "--source", glob, "--full", "--control-cues", "--redact", "--json"}, strings.NewReader(""), &out, &errBuf); rc != 0 {
+		t.Fatalf("audit --control-cues --redact failed: rc=%d err=%q", rc, errBuf.String())
+	}
+	if strings.Contains(out.String(), `"control_language_cues"`) || strings.Contains(out.String(), `"don't touch"`) {
+		t.Fatalf("audit --control-cues --redact must omit control_language_cues:\n%s", out.String())
+	}
+}
+
+func TestCLIDoctorCheckGuards(t *testing.T) {
+	dir := t.TempDir()
+	home := filepath.Join(dir, "englessias_home")
+	t.Setenv("ENGLESSIAS_HOME", home)
+	t.Setenv("HOME", dir)
+
+	// 1. Lexicon with all 3 guard footguns -> doctor --check-guards exits 0 and reports grouped issues.
+	if _, err := lexicon.Save([]lexicon.TermEntry{
+		{Term: "HoldEdit", Meaning: "Keep file untouched", Aliases: []string{"не меняй"}, When: []string{"меняй"}},
+		{Term: "PylService", Meaning: "Synthetic RU tool", Aliases: []string{"пыл"}, NotWhen: []string{"пыль"}},
+		{Term: "ShortCode", Meaning: "Short alias", Aliases: []string{"пр"}},
+	}, home); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errBuf bytes.Buffer
+	if rc := run([]string{"doctor", "--check-guards"}, strings.NewReader(""), &out, &errBuf); rc != 0 {
+		t.Fatalf("doctor --check-guards must exit 0: rc=%d err=%q", rc, errBuf.String())
+	}
+	for _, want := range []string{
+		"Guard check:     3 issue(s) across 3 entries",
+		"self_word_in_when",
+		"same_stem_in_not_when",
+		"unguarded_short_alias",
+		"HoldEdit",
+		"PylService",
+		"ShortCode",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("doctor --check-guards text output missing %q:\n%s", want, out.String())
+		}
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if rc := run([]string{"doctor", "--check-guards", "--json"}, strings.NewReader(""), &out, &errBuf); rc != 0 {
+		t.Fatalf("doctor --check-guards --json must exit 0: rc=%d err=%q", rc, errBuf.String())
+	}
+	for _, want := range []string{`"guard_check"`, `"entries_checked": 3`, `"issues_count": 3`} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("doctor --check-guards --json missing %q:\n%s", want, out.String())
+		}
+	}
+
+	// 2. Clean lexicon -> reports "All N entries passed guard lint".
+	if _, err := lexicon.Save([]lexicon.TermEntry{
+		{Term: "Docker", Meaning: "Container runtime", Aliases: []string{"докер", "док"}, When: []string{"контейнер"}, NotWhen: []string{"документ"}},
+	}, home); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errBuf.Reset()
+	if rc := run([]string{"doctor", "--check-guards"}, strings.NewReader(""), &out, &errBuf); rc != 0 {
+		t.Fatalf("doctor --check-guards (clean) failed: rc=%d err=%q", rc, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "Guard check:     All 1 entries passed guard lint") {
+		t.Fatalf("unexpected clean guard lint output:\n%s", out.String())
 	}
 }
