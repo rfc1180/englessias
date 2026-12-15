@@ -62,4 +62,8 @@ jobs:
           "$BIN" export --format rules-md > /dev/null
           "$BIN" impact --days 7 --json
           bash .github/check-glossary.sh "$BIN"
+          if [ "${RUNNER_OS}" = "Linux" ]; then
+            python3 -B -m unittest discover -s .github/benchmarks/tests
+            python3 -B .github/benchmarks/compare.py "$BIN" --check > "$RUNNER_TEMP/englessias-result.json"
+          fi
           rm -f "$BIN"

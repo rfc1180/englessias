@@ -4,9 +4,9 @@
 
 Do you keep pasting the same path into every new chat? Your team calls it “the PostHog spec”. The file is named `docs/events.md`. Save that connection once and [enable the hook](#connect-your-agent). In a new chat, your agent gets the path when you mention PostHog.
 
-englessias is an offline project glossary for AI coding agents. A [local hook](docs/project-glossary.md#connect-a-local-agent) matches project names, nicknames and voice dictation errors before the model responds. It leaves your prompt intact. You choose the file, folder or URL for each name.
+englessias is an offline project glossary for AI coding agents. A [local hook](docs/project-glossary.md#connect-a-local-agent) matches project names, aliases and voice dictation errors before the model responds. It leaves your prompt intact. You choose the file, folder or URL for each name.
 
-[Try it without chat history](#try-a-file-and-a-repository-without-sharing-chat-history) · [Check the token counts](#measure-glossary-text)
+[Try it without chat history](#try-a-file-and-a-repository-without-sharing-chat-history) · [Compare 120 prompts](.github/benchmarks/README.md) · [Check the token counts](#measure-glossary-text)
 
 | First prompt in a new chat | Hint with the sample glossary below |
 | --- | --- |
@@ -15,13 +15,23 @@ englessias is an offline project glossary for AI coding agents. A [local hook](d
 | `посмотри репу инглесиас` | englessias → [rfc1180/englessias](https://github.com/rfc1180/englessias) |
 | `post hoc analysis` | No hint |
 
-**[Инглесиас — словарь проектов для Claude Code и Codex CLI](README.ru.md)**. Как ускорить поиск файлов и не объяснять контекст проекта заново? Сохраните путь под привычным названием. [Русский словарь программиста](README.ru.md#русский-словарь-программиста-для-диктовки) · [Экономия токенов со словарём из 40 терминов](README.ru.md#как-сэкономить-токены-в-новом-чате).
+**[Инглесиас — словарь проектов для Claude Code и Codex CLI](README.ru.md)**. Как ускорить поиск файлов и не объяснять контекст проекта заново? Укажите путь под привычным названием. Если диктовка превратила PostHog в «пост хог», агент всё равно получит путь.
+
+[Русский словарь программиста для диктовки](README.ru.md#русский-словарь-программиста-для-диктовки) · [Когда подсказки зря тратят токены](README.ru.md#когда-стоит-подключить-инглесиас) · [Экономия токенов](README.ru.md#как-сэкономить-токены-в-новом-чате) · [Как проверить ускорение на своём проекте](README.ru.md#как-проверить-ускорение-на-своём-проекте)
+
+## When is a glossary worth the setup?
+
+Use the glossary when you already know the file but people refer to it by different names. The agent gets project context on demand, even when “в докере” is the only clue for Docker. A few fixed paths may fit in `AGENTS.md` or `CLAUDE.md`. For an unknown function in a large repository, start with code search. For voice dictation, the hook works on the transcript and leaves the audio to your dictation app.
+
+In a [120-prompt comparison](.github/benchmarks/README.md), englessias returned the correct link for **35 of 40 Russian variants**. Literal lookup with the same list of aliases and exclusions found **7 of 40**. Both found all 40 exact names. On 40 unrelated prompts, englessias gave **10 unwanted hints** and the alias lookup gave 9. All ten were on ambiguous words. A [question about bitter radishes in Russian](.github/benchmarks/holdout.tsv#L86) triggered Redis. The prompts were synthetic. The test measures link selection without running a model.
+
+[Inspect the prompts](.github/benchmarks/holdout.tsv) · [Read the results as JSON](.github/benchmarks/results.json) · [Reproduce the comparison](.github/benchmarks/README.md#reproduce-from-the-repository-root)
 
 ## How much context does one name need?
 
 If your project instructions include a whole glossary, you can save tokens by sending just the matching entries. With the [40-term dictionary](https://github.com/rfc1180/englessias/releases/download/v0.5.1/ru-it.tsv), the full Markdown export took **1,802 tokens**. For `события в постхоге` the hook added **34 tokens** with the PostHog documentation link. Repeating it in the same session added zero. A new session got the link again.
 
-On [70 test prompts](https://github.com/rfc1180/englessias/releases/download/v0.5.1/checks.txt), each in a fresh session, all 28 prompts that needed a hint got the expected link (32–45 tokens). The remaining 42 got no hint. [Reproduce the counts](#measure-glossary-text). We counted only the text added by the glossary. Total token usage, cost and response time depend on the agent and the task.
+In a separate check of [70 test prompts](https://github.com/rfc1180/englessias/releases/download/v0.5.1/checks.txt), each in a fresh session, all 28 prompts that needed a hint got the expected link (32–45 tokens). The remaining 42 got no hint. [Reproduce the counts](#measure-glossary-text). We counted only the text added by the glossary. Total token usage, cost and response time depend on the agent and the task.
 
 For dictation apps that accept custom vocabulary, download the [word list](https://github.com/rfc1180/englessias/releases/download/v0.5.1/vocab.txt). The [Markdown reference](https://github.com/rfc1180/englessias/releases/download/v0.5.1/glossary.md) also includes spellings and exceptions.
 
@@ -148,7 +158,7 @@ Expected output for these files is `All rules 1802`, `PostHog 34` and `Hits, min
 | **Voice dictation splits & glues** | `Spoken ли`, `пост гре`, `вдокер` | Rejoins split terms and detaches glued prepositions |
 | **Spoken English acronyms** | `эс кью эль`, `си эл ай`, `эс эс эйч` | Rebuilds `SQL`, `CLI`, `SSH` straight from voice transcripts |
 | **Wrong keyboard layout (incl. punctuation)** | `пше`, `л8ы`, `{hjv` | Maps layout before tokenization (`git`, `k8s`, `хром`) |
-| **Context-aware homonyms** | `кэш в редисе` vs `кэш наличкой`; `PR` in Git vs PR/marketing | Fires only in matching context; stays silent (`0` tok) on everyday speech |
+| **Context-aware homonyms** | `кэш в редисе` vs `кэш наличкой`; `PR` in Git vs PR/marketing | Context rules can block ambiguous matches. [See where they still fail](.github/benchmarks/README.md#when-to-choose-it) |
 | **Typos & spelling variants** | `кубернетси`, `постгрсе`, `веб-хук` / `веб хук` / `вебхук`, `ё`/`е` | Catches 1–2 typos on 5+ char words and any hyphen/space variant while shielding common verbs and file paths |
 | **Where to look (`--ref`)** | Any project or internal term (`--ref docs/deepseek.md`) | Attaches the file path, folder, or URL so the agent jumps straight there |
 | **Secret protection & opt-out** | API keys, tokens, passwords, emails, phones, `"don't remember"` | Drops secrets before saving; disables the lexicon for the turn on command |
@@ -180,7 +190,7 @@ In an observational audit of 12,467 turns across five coding agents, the author 
 Median wait was 43.7 seconds for turns with term searches and 12.6 seconds for other tool-using turns. Both groups predate the glossary. The difference cannot tell us how much time the glossary saves.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/rfc1180/englessias/v0.5.0/assets/turn-anatomy.png" alt="Anatomy of one turn (median across 1,259 full chats): missed turn 43.7 s (18 model steps, 24 tool calls) vs clean turn 12.6 s (5 model steps, 6 tool calls); englessias overhead <2 ms lookup (~12 ms CLI) and ~30-60 tok" width="100%" />
+  <img src="https://raw.githubusercontent.com/rfc1180/englessias/v0.5.0/assets/turn-anatomy.png" alt="Anatomy of one turn (median across 1,259 full chats): missed turn 43.7 s (18 model steps, 24 tool calls) vs clean turn 12.6 s (5 model steps, 6 tool calls); historical estimates before 0.5.1" width="100%" />
 </p>
 
 <details>
@@ -205,7 +215,7 @@ Median wait was 43.7 seconds for turns with term searches and 12.6 seconds for o
 | --- | ---: | ---: |
 | **Model steps per turn** | **18 vs 5** (**3.6×**) | Advisory hints only (no extra loops) |
 | **Tool calls per turn** | **24 vs 6** (**4.0×**) | Offline check before turn starts |
-| **Wait before productive work** | **43.7 s vs 12.6 s** (**+31 s**) | **`<2 ms` lookup (`~12 ms` CLI)** |
+| **Wait before productive work** | **43.7 s vs 12.6 s** (**+31 s**) | [Local hook timings on 0.5.1](.github/benchmarks/README.md#how-long-does-the-hook-take) |
 | **Literal dictation rules** *(336 rules)* | **0.6%** hit (`1 / 164`) | **~30–60 tok** hint (`0` on clean turns) |
 
 With transcript sources configured, `englessias audit --all-turns --html` can surface recurring terms and searches. The report can omit searches for terms the hook already supplied. Check the agent’s actual actions separately.

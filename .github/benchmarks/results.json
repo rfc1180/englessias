@@ -1,0 +1,650 @@
+{
+  "version": "englessias 0.5.1",
+  "cases": 120,
+  "terms": 40,
+  "cases_sha256_lf": "599a580267f073b8eae747a543f4f67bf0fe1eec684d5b374e7e8a90046a4b33",
+  "dictionary_sha256_lf": "05ad0a51a5e8bff1935ccec11398699a5953933e916badc273454ce9d12868f7",
+  "methods": [
+    {
+      "method": "names",
+      "by_group": {
+        "literal": {
+          "correct": 40,
+          "total": 40
+        },
+        "spoken": {
+          "correct": 0,
+          "total": 40
+        },
+        "negative": {
+          "correct": 34,
+          "total": 40
+        }
+      },
+      "correct": 74,
+      "irrelevant_prompts_with_hints": 6
+    },
+    {
+      "method": "names_aliases_guards",
+      "by_group": {
+        "literal": {
+          "correct": 40,
+          "total": 40
+        },
+        "spoken": {
+          "correct": 7,
+          "total": 40
+        },
+        "negative": {
+          "correct": 31,
+          "total": 40
+        }
+      },
+      "correct": 78,
+      "irrelevant_prompts_with_hints": 9
+    },
+    {
+      "method": "englessias",
+      "by_group": {
+        "literal": {
+          "correct": 40,
+          "total": 40
+        },
+        "spoken": {
+          "correct": 35,
+          "total": 40
+        },
+        "negative": {
+          "correct": 30,
+          "total": 40
+        }
+      },
+      "correct": 105,
+      "irrelevant_prompts_with_hints": 10,
+      "check_context_lines": [
+        15,
+        17,
+        19,
+        59,
+        65,
+        84,
+        85
+      ]
+    }
+  ],
+  "mismatches": {
+    "names": [
+      {
+        "line": 3,
+        "expected": "Git",
+        "received": []
+      },
+      {
+        "line": 5,
+        "expected": "GitHub",
+        "received": []
+      },
+      {
+        "line": 7,
+        "expected": "GitLab",
+        "received": []
+      },
+      {
+        "line": 9,
+        "expected": "Docker",
+        "received": []
+      },
+      {
+        "line": 11,
+        "expected": "Kubernetes",
+        "received": []
+      },
+      {
+        "line": 13,
+        "expected": "NGINX",
+        "received": []
+      },
+      {
+        "line": 15,
+        "expected": "Terraform",
+        "received": []
+      },
+      {
+        "line": 17,
+        "expected": "Prometheus",
+        "received": []
+      },
+      {
+        "line": 19,
+        "expected": "Grafana",
+        "received": []
+      },
+      {
+        "line": 21,
+        "expected": "Ansible",
+        "received": []
+      },
+      {
+        "line": 23,
+        "expected": "PostgreSQL",
+        "received": []
+      },
+      {
+        "line": 25,
+        "expected": "Redis",
+        "received": []
+      },
+      {
+        "line": 27,
+        "expected": "SQLite",
+        "received": []
+      },
+      {
+        "line": 29,
+        "expected": "MySQL",
+        "received": []
+      },
+      {
+        "line": 31,
+        "expected": "ClickHouse",
+        "received": []
+      },
+      {
+        "line": 33,
+        "expected": "MongoDB",
+        "received": []
+      },
+      {
+        "line": 35,
+        "expected": "Apache Kafka",
+        "received": []
+      },
+      {
+        "line": 37,
+        "expected": "RabbitMQ",
+        "received": []
+      },
+      {
+        "line": 39,
+        "expected": "Elasticsearch",
+        "received": []
+      },
+      {
+        "line": 41,
+        "expected": "PostHog",
+        "received": []
+      },
+      {
+        "line": 43,
+        "expected": "Claude Code",
+        "received": []
+      },
+      {
+        "line": 45,
+        "expected": "Codex CLI",
+        "received": []
+      },
+      {
+        "line": 47,
+        "expected": "ChatGPT",
+        "received": []
+      },
+      {
+        "line": 49,
+        "expected": "GitHub Copilot",
+        "received": []
+      },
+      {
+        "line": 51,
+        "expected": "Gemini CLI",
+        "received": []
+      },
+      {
+        "line": 53,
+        "expected": "Ollama",
+        "received": []
+      },
+      {
+        "line": 55,
+        "expected": "PyTorch",
+        "received": []
+      },
+      {
+        "line": 57,
+        "expected": "MCP",
+        "received": []
+      },
+      {
+        "line": 59,
+        "expected": "LangChain",
+        "received": []
+      },
+      {
+        "line": 61,
+        "expected": "Hugging Face",
+        "received": []
+      },
+      {
+        "line": 63,
+        "expected": "JavaScript",
+        "received": []
+      },
+      {
+        "line": 65,
+        "expected": "TypeScript",
+        "received": []
+      },
+      {
+        "line": 67,
+        "expected": "React",
+        "received": []
+      },
+      {
+        "line": 69,
+        "expected": "GraphQL",
+        "received": []
+      },
+      {
+        "line": 71,
+        "expected": "Svelte",
+        "received": []
+      },
+      {
+        "line": 73,
+        "expected": "Webpack",
+        "received": []
+      },
+      {
+        "line": 75,
+        "expected": "Python",
+        "received": []
+      },
+      {
+        "line": 77,
+        "expected": "Django",
+        "received": []
+      },
+      {
+        "line": 79,
+        "expected": "FastAPI",
+        "received": []
+      },
+      {
+        "line": 81,
+        "expected": "Playwright",
+        "received": []
+      },
+      {
+        "line": 92,
+        "expected": "-",
+        "received": [
+          "Python"
+        ]
+      },
+      {
+        "line": 96,
+        "expected": "-",
+        "received": [
+          "Git"
+        ]
+      },
+      {
+        "line": 97,
+        "expected": "-",
+        "received": [
+          "Hugging Face"
+        ]
+      },
+      {
+        "line": 98,
+        "expected": "-",
+        "received": [
+          "Svelte"
+        ]
+      },
+      {
+        "line": 99,
+        "expected": "-",
+        "received": [
+          "Playwright"
+        ]
+      },
+      {
+        "line": 100,
+        "expected": "-",
+        "received": [
+          "React"
+        ]
+      }
+    ],
+    "names_aliases_guards": [
+      {
+        "line": 3,
+        "expected": "Git",
+        "received": []
+      },
+      {
+        "line": 9,
+        "expected": "Docker",
+        "received": []
+      },
+      {
+        "line": 11,
+        "expected": "Kubernetes",
+        "received": []
+      },
+      {
+        "line": 13,
+        "expected": "NGINX",
+        "received": []
+      },
+      {
+        "line": 15,
+        "expected": "Terraform",
+        "received": []
+      },
+      {
+        "line": 17,
+        "expected": "Prometheus",
+        "received": []
+      },
+      {
+        "line": 19,
+        "expected": "Grafana",
+        "received": []
+      },
+      {
+        "line": 23,
+        "expected": "PostgreSQL",
+        "received": []
+      },
+      {
+        "line": 25,
+        "expected": "Redis",
+        "received": []
+      },
+      {
+        "line": 27,
+        "expected": "SQLite",
+        "received": []
+      },
+      {
+        "line": 29,
+        "expected": "MySQL",
+        "received": []
+      },
+      {
+        "line": 31,
+        "expected": "ClickHouse",
+        "received": []
+      },
+      {
+        "line": 33,
+        "expected": "MongoDB",
+        "received": []
+      },
+      {
+        "line": 35,
+        "expected": "Apache Kafka",
+        "received": []
+      },
+      {
+        "line": 37,
+        "expected": "RabbitMQ",
+        "received": []
+      },
+      {
+        "line": 39,
+        "expected": "Elasticsearch",
+        "received": []
+      },
+      {
+        "line": 41,
+        "expected": "PostHog",
+        "received": []
+      },
+      {
+        "line": 43,
+        "expected": "Claude Code",
+        "received": []
+      },
+      {
+        "line": 45,
+        "expected": "Codex CLI",
+        "received": []
+      },
+      {
+        "line": 47,
+        "expected": "ChatGPT",
+        "received": []
+      },
+      {
+        "line": 49,
+        "expected": "GitHub Copilot",
+        "received": [
+          "GitHub"
+        ]
+      },
+      {
+        "line": 51,
+        "expected": "Gemini CLI",
+        "received": []
+      },
+      {
+        "line": 53,
+        "expected": "Ollama",
+        "received": []
+      },
+      {
+        "line": 55,
+        "expected": "PyTorch",
+        "received": []
+      },
+      {
+        "line": 57,
+        "expected": "MCP",
+        "received": []
+      },
+      {
+        "line": 59,
+        "expected": "LangChain",
+        "received": []
+      },
+      {
+        "line": 63,
+        "expected": "JavaScript",
+        "received": []
+      },
+      {
+        "line": 65,
+        "expected": "TypeScript",
+        "received": []
+      },
+      {
+        "line": 67,
+        "expected": "React",
+        "received": []
+      },
+      {
+        "line": 69,
+        "expected": "GraphQL",
+        "received": []
+      },
+      {
+        "line": 71,
+        "expected": "Svelte",
+        "received": []
+      },
+      {
+        "line": 75,
+        "expected": "Python",
+        "received": []
+      },
+      {
+        "line": 81,
+        "expected": "Playwright",
+        "received": []
+      },
+      {
+        "line": 86,
+        "expected": "-",
+        "received": [
+          "Redis"
+        ]
+      },
+      {
+        "line": 88,
+        "expected": "-",
+        "received": [
+          "Apache Kafka"
+        ]
+      },
+      {
+        "line": 93,
+        "expected": "-",
+        "received": [
+          "Python"
+        ]
+      },
+      {
+        "line": 95,
+        "expected": "-",
+        "received": [
+          "Django"
+        ]
+      },
+      {
+        "line": 96,
+        "expected": "-",
+        "received": [
+          "Git"
+        ]
+      },
+      {
+        "line": 97,
+        "expected": "-",
+        "received": [
+          "Hugging Face"
+        ]
+      },
+      {
+        "line": 98,
+        "expected": "-",
+        "received": [
+          "Svelte"
+        ]
+      },
+      {
+        "line": 99,
+        "expected": "-",
+        "received": [
+          "Playwright"
+        ]
+      },
+      {
+        "line": 100,
+        "expected": "-",
+        "received": [
+          "React"
+        ]
+      }
+    ],
+    "englessias": [
+      {
+        "line": 29,
+        "expected": "MySQL",
+        "received": []
+      },
+      {
+        "line": 43,
+        "expected": "Claude Code",
+        "received": []
+      },
+      {
+        "line": 45,
+        "expected": "Codex CLI",
+        "received": []
+      },
+      {
+        "line": 47,
+        "expected": "ChatGPT",
+        "received": []
+      },
+      {
+        "line": 51,
+        "expected": "Gemini CLI",
+        "received": []
+      },
+      {
+        "line": 84,
+        "expected": "-",
+        "received": [
+          "Prometheus"
+        ]
+      },
+      {
+        "line": 85,
+        "expected": "-",
+        "received": [
+          "Prometheus"
+        ]
+      },
+      {
+        "line": 86,
+        "expected": "-",
+        "received": [
+          "Redis"
+        ]
+      },
+      {
+        "line": 93,
+        "expected": "-",
+        "received": [
+          "Python"
+        ]
+      },
+      {
+        "line": 95,
+        "expected": "-",
+        "received": [
+          "Django"
+        ]
+      },
+      {
+        "line": 96,
+        "expected": "-",
+        "received": [
+          "Git"
+        ]
+      },
+      {
+        "line": 97,
+        "expected": "-",
+        "received": [
+          "Hugging Face"
+        ]
+      },
+      {
+        "line": 98,
+        "expected": "-",
+        "received": [
+          "Svelte"
+        ]
+      },
+      {
+        "line": 99,
+        "expected": "-",
+        "received": [
+          "Playwright"
+        ]
+      },
+      {
+        "line": 100,
+        "expected": "-",
+        "received": [
+          "React"
+        ]
+      }
+    ]
+  }
+}
