@@ -31,7 +31,7 @@ func TestClusterNoFalseMergesPochtyPochtiAndKompaniiKompas(t *testing.T) {
 	res := clusterAndRankTerms(
 		termSessSet, termPainSessSet, map[string]map[int]float64{},
 		map[string]bool{}, map[string][]string{}, map[string][]string{},
-		[]string{"ru", "en"}, true, 25,
+		[]string{"ru", "en"}, true, 25, map[int]string{1: "demo", 2: "demo", 3: "demo", 4: "demo", 5: "demo"},
 	)
 
 	mustStaySeparate := [][2]string{
@@ -57,6 +57,9 @@ func TestClusterNoFalseMergesPochtyPochtiAndKompaniiKompas(t *testing.T) {
 		forms := append([]string{rec.Term}, rec.Variants...)
 		if slices.Contains(forms, "колонии") && slices.Contains(forms, "колоний") {
 			mergedColony = true
+			if rec.Sessions != 3 || rec.SpellingSessions["колонии"] != 2 || rec.SpellingSessions["колоний"] != 2 {
+				t.Fatalf("spelling counts must preserve overlap: %+v", rec)
+			}
 			if slices.Contains(forms, "колонас") {
 				t.Errorf("колонас leaked into колонии cluster: %+v", rec)
 			}

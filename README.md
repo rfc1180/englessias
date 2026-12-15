@@ -1,4 +1,4 @@
-**English** · [Русский](README.ru.md) · [Скачать словарь](https://github.com/rfc1180/englessias/releases/download/v0.5.1/ru-it.tsv) · [Demo](https://rfc1180.github.io/englessias/) · [Download](https://github.com/rfc1180/englessias/releases/latest)
+**English** · [Русский](README.ru.md) · [Скачать словарь](https://github.com/rfc1180/englessias/releases/download/v0.6.0/ru-it.tsv) · [Demo](https://rfc1180.github.io/englessias/) · [Download](https://github.com/rfc1180/englessias/releases/latest)
 
 # englessias — give Claude Code and Codex CLI the right file on the first prompt
 
@@ -40,7 +40,7 @@ For dictation apps that accept custom vocabulary, download the [word list](https
 [Download a binary](https://github.com/rfc1180/englessias/releases/latest) for macOS, Linux or Windows. To install from source with Go 1.22 or later, run this command.
 
 ```sh
-go install github.com/rfc1180/englessias/cmd/englessias@v0.5.1
+go install github.com/rfc1180/englessias/cmd/englessias@v0.6.0
 ```
 
 Run this on macOS or Linux. It creates a temporary file and glossary, removes both on exit and leaves agent settings alone.
@@ -89,6 +89,25 @@ The optional [full audit guide](skills/englessias/SKILL.md) finds recurring term
 ```sh
 gh skill install rfc1180/englessias englessias --agent codex --scope project
 ```
+
+## Find missing names in chat history
+
+Which project names did the agent keep searching for? Which dictation errors did you correct? In v0.6.0 you can check selected chats against an earlier vocabulary and replay a draft locally before importing it.
+
+Use an authorized transcript folder such as `chats` and a UTF-8 file `names.txt` with one name per line. For the second command, supply two complete glossaries and prompts set aside in `check` for validation.
+
+```sh
+englessias audit --source './chats/**/*.jsonl' --full --all-turns --uncovered \
+  --inventory names.txt --all-candidates --json
+englessias audit --source './check/**/*.jsonl' --full --lexicon before.json \
+  --compare-lexicon after.json --json
+```
+
+1. Inspect `source_coverage` for unreadable or skipped files. Compare eligible and returned rows in `candidate_counts` for each list.
+2. Look for names below the preview in `inventory_matches`. Check `name_sessions` for the specific spelling. A cluster can group unrelated words.
+3. Review additions and removals in `replay`. A new hint can displace a useful link when only one fits. Each prompt is evaluated independently. [How to judge the changes](skills/englessias/SKILL.md#wave-4--replay-the-proposed-glossary).
+
+Keep reports local. Even with `--redact`, they can include project names, search targets and source paths.
 
 ## Does it speed up project lookup?
 
@@ -225,12 +244,12 @@ With transcript sources configured, `englessias audit --all-turns --html` can su
 <details>
 <summary><strong>Advanced options — not needed to start</strong></summary>
 
-- **Multi-wave full-corpus discovery & incremental scans (`--full`, `--uncovered`, `--control-cues`, `--sample-utterances`, `scan`):** run `englessias audit --full --uncovered --all-turns --control-cues --sample-utterances 300 --json` to uncover residual terms, acronyms, phrases, short utterances, behavioral control cues (with verbatim boilerplate-line suppression), user corrections, and recurring search targets (flagging entries missing `--ref`) across your full history; run `englessias scan --uncovered` (add `--advance` to save `scan_state.json`) for fast incremental updates on new chats only.
+- `englessias scan --uncovered` checks files modified since the last checkpoint. Add `--advance` to save a checkpoint after a complete read. Run a full audit again after adding older archives.
 - **Stateless regression gate (`verify`):** check exact/negative/forbidden prompt expectations against your lexicon (`englessias verify tests.tsv`) without mutating metrics or session state.
 - **Typed entries (`--kind term|phrase|ref`):** classify entries in `remember` / `import` / `export` so `vocab-txt` stays crisp for dictation tools while `rules-md` keeps full guidance.
 - **Bulk `import` (files or stdin):** `englessias import lexicon.tsv` (accepts JSON, CSV, TSV, or Markdown tables) or `englessias import - < glossary.md` (UTF-8 from stdin).
 - **Match trace debugger (`--explain`):** `englessias resolve "<prompt>" --explain --no-metrics` (or `--json --explain`) prints exact accepted forms, confidence, and why blocked candidates were rejected (`not_when:<kw>`, `missing_when`).
-- **Standalone local HTML report & redacted Markdown:** `englessias audit --all-turns --html` writes a self-contained offline HTML report (`0600 (Unix)` permissions; add `--redact` before sharing); `englessias audit --markdown --redact` prints a shareable Markdown report with hashed session IDs and no prompt previews.
+- `englessias audit --all-turns --html` writes an offline report. Add `--redact` to omit prompt examples and hash session identifiers.
 - **Environment, `--ref`, guard & hygiene diagnostics (`doctor`, `impact`):** `englessias doctor --check-refs --check-guards` (or `--json`) verifies runtime, config/lexicon integrity, local `--ref` paths on disk, `when:`/`not_when:` guard footguns (self-triggers, self-blocks, unguarded short aliases), `history_sources` globs, and `zstd`; `englessias impact` also surfaces noisy and stale lexicon entries from observed hook telemetry.
 - **Inline memory (opt-in only):** `allow_inline_memory` defaults to `false`. When enabled, start-of-line commands (`remember: X -> Y`, `запомни: X — Y`, `forget term X`) update your lexicon; include `"don't remember"` / `"no lexicon"` / `"не запоминай"` in any prompt to bypass completely.
 - **Generic pre-prompt hook:** `englessias hook --format standard|wrapped|antigravity|auto` runs a fail-open stdin/stdout JSON hook (agent setup matrix in [`SKILL.md`](skills/englessias/SKILL.md)).

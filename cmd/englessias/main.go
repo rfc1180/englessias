@@ -22,7 +22,7 @@ import (
 	"github.com/rfc1180/englessias/internal/matcher"
 )
 
-var version = "0.5.1"
+var version = "0.6.0"
 
 var errSilentFail = errors.New("silent fail")
 
@@ -651,17 +651,36 @@ func normalizeOptionalHTMLFlag(args []string, defaultName string) []string {
 	return out
 }
 
+func registerInventory(fs *flag.FlagSet, path *string) {
+	fs.Func("inventory", "Check ranked terms, acronyms, phrases and search targets against an explicit file of names (one per line, JSON output).", func(value string) error {
+		if strings.TrimSpace(value) == "" {
+			return errors.New("inventory file path cannot be empty")
+		}
+		*path = value
+		return nil
+	})
+}
+
 func cmdAudit(args []string, stdout io.Writer) error {
 	var sources multiFlag
 	var limit, days, top, sampleUtterances int
-	var htmlPath, lexiconPath string
-	var full, sinceCheckpoint, saveCheckpoint, saveBaseline, markdown, redact, allTurns, uncovered, controlCues, verbose, asJSON bool
+	var htmlPath, lexiconPath, inventoryPath, comparePath string
+	var full, allCandidates, sinceCheckpoint, saveCheckpoint, saveBaseline, markdown, redact, allTurns, uncovered, controlCues, verbose, asJSON bool
 	fs, err := parseFlags("audit", normalizeOptionalHTMLFlag(args, "englessias-audit.html"), stdout, 0, "", func(fs *flag.FlagSet) {
 		fs.Var(&sources, "source", "Transcript glob pattern (.jsonl/.jsonl.gz/.jsonl.zst/.json/.md; repeatable; defaults to config history_sources).")
 		fs.IntVar(&limit, "limit", 80, "Max recent transcripts to scan (0 = all discovered live sessions).")
-		fs.BoolVar(&full, "full", false, "Scan all discovered live sessions without truncating.")
+		fs.BoolVar(&full, "full", false, "Scan across sources with higher reading limits. Inspect source_coverage for omissions.")
 		fs.IntVar(&days, "days", 0, "Only scan transcripts modified within the last N days.")
 		fs.IntVar(&top, "top", 10, "Max top items to display/return (up to 300; 0 = up to 150 in JSON).")
+		registerInventory(fs, &inventoryPath)
+		fs.Func("compare-lexicon", "Replay prompts with --lexicon and a second complete glossary (read-only JSON).", func(value string) error {
+			if strings.TrimSpace(value) == "" {
+				return errors.New("comparison file path cannot be empty")
+			}
+			comparePath = value
+			return nil
+		})
+		fs.BoolVar(&allCandidates, "all-candidates", false, "Return every eligible ranked candidate with source counts in JSON. Does not expand the file window or short sample.")
 		fs.IntVar(&sampleUtterances, "sample-utterances", 0, "Include up to N clean normalized short user utterances (1-8 words, freq >= 1; cap 600) for semantic clustering.")
 		fs.BoolVar(&controlCues, "control-cues", false, "Extract recurring control-language clauses and single-word behavioral directives from live user turns.")
 		fs.BoolVar(&uncovered, "uncovered", false, "Filter out terms, acronyms, phrases, utterances, control cues, and ref-backed targets already covered by the lexicon.")
@@ -679,9 +698,19 @@ func cmdAudit(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(lexiconPath) != "" {
+	if comparePath == "" && strings.TrimSpace(lexiconPath) != "" {
 		if _, err := lexicon.ParseFile(config.ExpandHome(lexiconPath)); err != nil {
 			return fmt.Errorf("failed reading lexicon %s: %w", lexiconPath, err)
+		}
+	}
+	if (allCandidates || inventoryPath != "") && (!asJSON || markdown || htmlPath != "") {
+		return errors.New("--all-candidates and --inventory require --json without --markdown or --html")
+	}
+	var inventory audit.Inventory
+	if inventoryPath != "" {
+		inventory, err = audit.ReadInventory(inventoryPath)
+		if err != nil {
+			return err
 		}
 	}
 	limitSet, topSet := false, false
@@ -706,13 +735,24 @@ func cmdAudit(args []string, stdout io.Writer) error {
 		}
 	}
 	cfg, _ := config.Load("", false)
+	var replay *audit.Replay
+	if comparePath != "" {
+		if strings.TrimSpace(lexiconPath) == "" || !asJSON || markdown || htmlPath != "" || saveCheckpoint || saveBaseline {
+			return errors.New("--compare-lexicon requires --lexicon and --json without saving a baseline or checkpoint, Markdown or HTML")
+		}
+		replay, err = audit.NewReplay(lexiconPath, comparePath, cfg)
+		if err != nil {
+			return err
+		}
+	}
 	rep := audit.RunAudit(audit.AuditOptions{
-		Limit: limit, Full: full, ControlCues: controlCues, SaveBaseline: saveBaseline,
+		Replay: replay,
+		Limit:  limit, Full: full, AllCandidates: allCandidates, Inventory: inventory, ControlCues: controlCues, SaveBaseline: saveBaseline,
 		SinceCheckpoint: sinceCheckpoint, SaveCheckpoint: saveCheckpoint,
 		Sources: toSourceSpecs(sources), Days: days,
 		TopSessions: topSessions, TopTerms: topTerms,
 		SampleUtterances: sampleUtterances,
-		Redact: redact, AllTurns: allTurns,
+		Redact:           redact, AllTurns: allTurns,
 		Uncovered: uncovered, LexiconPath: lexiconPath,
 	})
 	switch {
@@ -735,14 +775,16 @@ func cmdAudit(args []string, stdout io.Writer) error {
 func cmdScan(args []string, stdout io.Writer) error {
 	var sources multiFlag
 	var limit, days, top, sampleUtterances int
-	var htmlPath, lexiconPath string
-	var full, advance, saveCheckpoint, markdown, redact, allTurns, uncovered, controlCues, verbose, asJSON bool
+	var htmlPath, lexiconPath, inventoryPath string
+	var full, allCandidates, advance, saveCheckpoint, markdown, redact, allTurns, uncovered, controlCues, verbose, asJSON bool
 	fs, err := parseFlags("scan", normalizeOptionalHTMLFlag(args, "englessias-scan.html"), stdout, 0, "", func(fs *flag.FlagSet) {
 		fs.Var(&sources, "source", "Transcript glob pattern (repeatable; defaults to config history_sources).")
 		fs.IntVar(&limit, "limit", 0, "Max recent new transcripts to scan (0 = all new live sessions).")
-		fs.BoolVar(&full, "full", false, "Scan all discovered new live sessions without truncating.")
+		fs.BoolVar(&full, "full", false, "Scan across new transcripts with higher reading limits. Inspect source_coverage for omissions.")
 		fs.IntVar(&days, "days", 0, "Fallback window in days when no prior scan_state.json exists.")
 		fs.IntVar(&top, "top", 25, "Max top items per discovery section (up to 300; 0 = up to 150).")
+		registerInventory(fs, &inventoryPath)
+		fs.BoolVar(&allCandidates, "all-candidates", false, "Return every eligible ranked candidate with source counts in JSON. Does not expand the file window or short sample.")
 		fs.IntVar(&sampleUtterances, "sample-utterances", 0, "Include up to N clean normalized short user utterances (1-8 words, freq >= 1; cap 600) for semantic clustering.")
 		fs.BoolVar(&controlCues, "control-cues", false, "Extract recurring control-language clauses and single-word behavioral directives from live user turns.")
 		fs.BoolVar(&uncovered, "uncovered", false, "Filter out terms, acronyms, phrases, utterances, control cues, and ref-backed targets already covered by the lexicon.")
@@ -762,6 +804,16 @@ func cmdScan(args []string, stdout io.Writer) error {
 	if strings.TrimSpace(lexiconPath) != "" {
 		if _, err := lexicon.ParseFile(config.ExpandHome(lexiconPath)); err != nil {
 			return fmt.Errorf("failed reading lexicon %s: %w", lexiconPath, err)
+		}
+	}
+	if (allCandidates || inventoryPath != "") && (!asJSON || markdown || htmlPath != "") {
+		return errors.New("--all-candidates and --inventory require --json without --markdown or --html")
+	}
+	var inventory audit.Inventory
+	if inventoryPath != "" {
+		inventory, err = audit.ReadInventory(inventoryPath)
+		if err != nil {
+			return err
 		}
 	}
 	limitSet, topSet := false, false
@@ -787,12 +839,12 @@ func cmdScan(args []string, stdout io.Writer) error {
 	}
 	cfg, _ := config.Load("", false)
 	rep := audit.RunAudit(audit.AuditOptions{
-		Limit: limit, Full: full, ControlCues: controlCues,
+		Limit: limit, Full: full, AllCandidates: allCandidates, Inventory: inventory, ControlCues: controlCues,
 		SinceCheckpoint: true, SaveCheckpoint: advance || saveCheckpoint,
 		Sources: toSourceSpecs(sources), Days: days,
 		TopSessions: topItems, TopTerms: topTerms,
 		SampleUtterances: sampleUtterances,
-		Redact: redact, AllTurns: allTurns,
+		Redact:           redact, AllTurns: allTurns,
 		Uncovered: uncovered, LexiconPath: lexiconPath,
 	})
 	switch {
@@ -941,6 +993,7 @@ func formatAuditHuman(rep audit.AuditReport, redact, verbose, hasSources bool, t
 		rows = append(rows, []string{"Lexicon coverage", fmt.Sprintf("%d/%d terms (%d entries)", cs.TermsCovered, cs.TermsCovered+cs.TermsUncovered, cs.LexiconEntries)})
 	}
 	lines = append(lines, audit.RenderTable([]string{"Metric", "Value"}, rows, []string{"l", "r"}, []int{24, 16}, true)...)
+	lines = append(lines, rep.CoverageNotes()...)
 	if len(rep.TopRecurringTerms) > 0 {
 		termLimit := 8
 		if verbose {
@@ -991,9 +1044,17 @@ func formatAuditHuman(rep audit.AuditReport, redact, verbose, hasSources bool, t
 		lines = append(lines, audit.RenderTable([]string{"Date", "Source", "Session", "Time", "Tokens", "Reason"}, sessRows, []string{"l", "l", "l", "r", "r", "l"}, nil, true)...)
 	}
 	if rep.SessionsScanned == 0 {
-		lines = append(lines, "", condStr(!hasSources,
-			`Hint: no history_sources configured. Pass --source "<glob>" or run: englessias init --source "<glob>"`,
-			"Hint: 0 transcripts matched the configured source globs (check paths, --days window, or run `englessias doctor`)."))
+		hint := "Hint: 0 transcripts matched. Check source_coverage in --json or run englessias doctor."
+		for _, source := range rep.SourceCoverage {
+			if source.Matched > 0 {
+				hint = "No eligible sessions. Check source_coverage in --json or run englessias doctor."
+				break
+			}
+		}
+		if !hasSources {
+			hint = `Hint: no history_sources configured. Pass --source "<glob>" or run: englessias init --source "<glob>"`
+		}
+		lines = append(lines, "", hint)
 	}
 	if rep.BaselineSavedTo != "" {
 		lines = append(lines, "", "Baseline saved: "+rep.BaselineSavedTo)
@@ -1089,6 +1150,7 @@ func formatScanHuman(rep audit.AuditReport, redact, verbose, hasSources bool, to
 		rows = append(rows, []string{"Sources", audit.FormatAgentCounts(rep.Sources)})
 	}
 	lines = append(lines, audit.RenderTable([]string{"Metric", "Value"}, rows, []string{"l", "r"}, []int{24, 16}, true)...)
+	lines = append(lines, rep.CoverageNotes()...)
 
 	if len(rep.TopRecurringTerms) > 0 {
 		lines = append(lines, "", "New recurring terms")
@@ -1125,11 +1187,11 @@ func formatScanHuman(rep audit.AuditReport, redact, verbose, hasSources bool, to
 	if rep.SessionsScanned == 0 {
 		lines = append(lines, "", condStr(!hasSources,
 			`Hint: no history_sources configured. Pass --source "<glob>" or run: englessias init --source "<glob>"`,
-			"No new transcripts since last checkpoint."))
+			"No eligible sessions in this scan. Check the time window and source_coverage in --json."))
 	}
 	if rep.CheckpointSavedTo != "" {
 		lines = append(lines, "", "Checkpoint saved: "+rep.CheckpointSavedTo)
-	} else {
+	} else if rep.CheckpointWarning == "" {
 		lines = append(lines, "", "Read-only scan (pass --advance or --save-checkpoint to update scan_state.json).")
 	}
 	return strings.Join(lines, "\n")

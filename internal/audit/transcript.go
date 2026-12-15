@@ -4,9 +4,11 @@ package audit
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -26,10 +28,37 @@ import (
 const (
 	DefaultMaxBytes     = 12_000_000
 	DefaultMaxLineBytes = 150_000
+	fullMaxBytes        = 512 << 20
+	fullMaxLineBytes    = 12 << 20
+	fullMaxTurns        = 10_000
+	fullMaxRetained     = 64 << 20
 	maxQueryChars       = 2000
 	maxUserMessages     = 200
 	maxAsstMessages     = 100
+	maxAsstTextBytes    = 1200
 )
+
+// readInfo contains counts only. A nil chat is automated, synthetic, unreadable,
+// or has no usable prompt. Limits and bad records can affect any of these.
+type readInfo struct {
+	Automated, Synthetic, Unreadable bool
+	Truncated, TurnLimit             bool
+	OversizedLines, InvalidLines     int
+	SkippedAutoTurns                 int
+	LongUserMessages                 int
+}
+
+type transcriptLimits struct {
+	maxBytes, maxLineBytes, maxTurns int
+	maxRetained                      int // zero for the legacy, smaller stream
+}
+
+func limitsForTranscript(full bool) transcriptLimits {
+	if full {
+		return transcriptLimits{fullMaxBytes, fullMaxLineBytes, fullMaxTurns, fullMaxRetained}
+	}
+	return transcriptLimits{DefaultMaxBytes, DefaultMaxLineBytes, maxUserMessages, 0}
+}
 
 // ChatFileRef pairs a configured source label with a transcript path.
 type ChatFileRef struct{ App, Path string }
@@ -80,7 +109,7 @@ var (
 		"<send_user_message_question", "<collaboration_mode>", "<turn_aborted>", "<user_info>",
 		"<user_instructions>", "<skills_instructions>",
 	}
-	automatedPromptExact = linguistics.WordSet("ping pong keepalive healthcheck heartbeat")
+	automatedPromptExact    = linguistics.WordSet("ping pong keepalive healthcheck heartbeat")
 	automatedPromptPrefixes = []string{
 		"<system_message>", "<task-notification>", "<subagent>", "<subagent_",
 		"<background_task>", "<background-task>", "<classifier>",
@@ -125,41 +154,100 @@ var (
 )
 
 func canonicalPath(p string) (string, error) {
-	if abs, err := filepath.EvalSymlinks(p); err == nil {
-		return abs, nil
+
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
 	}
-	return filepath.Abs(p)
+	return filepath.EvalSymlinks(abs)
 }
 
 // GlobFiles resolves glob patterns including recursive `**` and hidden directories (e.g. `.system_generated`).
 func GlobFiles(pattern string) []string {
+	return globFiles(pattern, &SourceCoverage{})
+}
+
+func globFiles(pattern string, stats *SourceCoverage) []string {
 	pat := config.ExpandHome(strings.TrimSpace(pattern))
 	if pat == "" {
 		return nil
 	}
+
 	var matches []string
-	if !strings.Contains(pat, "**") {
-		raw, _ := filepath.Glob(pat)
-		for _, m := range raw {
-			if info, err := os.Stat(m); err == nil && !info.IsDir() {
-				matches = append(matches, m)
-			}
+	pat, err := filepath.Abs(pat)
+	if err != nil {
+		stats.DiscoveryErrors++
+		return nil
+	}
+	if !strings.ContainsAny(pat, "*?[") {
+		if info, err := os.Stat(pat); err != nil {
+			stats.DiscoveryErrors++
+		} else if !info.IsDir() {
+			matches = append(matches, pat)
 		}
 		return matches
 	}
-	segs, pref := strings.Split(filepath.ToSlash(filepath.Clean(pat)), "/"), 0
-	for pref < len(segs) && segs[pref] != "**" && !strings.ContainsAny(segs[pref], "*?[") {
-		pref++
-	}
-	root := "."
-	if pref > 0 {
-		root = cmp.Or(filepath.FromSlash(strings.Join(segs[:pref], "/")), "/")
-		if len(root) == 2 && root[1] == ':' {
-			root += string(os.PathSeparator)
+	// filepath.Glob ignores directory read failures. Do not let a failed
+	// enumeration advance an incremental scan past inaccessible transcripts.
+	vol := filepath.VolumeName(pat)
+	root := vol + string(filepath.Separator)
+	segs := strings.Split(strings.TrimPrefix(pat, root), string(filepath.Separator))
+	for _, part := range segs {
+		if _, err := filepath.Match(part, ""); err != nil {
+			stats.DiscoveryErrors++
+			return nil
 		}
 	}
+	pref := 0
+	for pref < len(segs) && !strings.ContainsAny(segs[pref], "*?[") {
+		root = filepath.Join(root, segs[pref])
+		pref++
+	}
+	if !slices.Contains(segs[pref:], "**") {
+		paths := []string{root}
+		for i := pref; i < len(segs); i++ {
+			var next []string
+			for _, dir := range paths {
+				entries, err := os.ReadDir(dir)
+				if err != nil {
+					stats.DiscoveryErrors++
+					continue
+				}
+				for _, e := range entries {
+					if ok, _ := filepath.Match(segs[i], e.Name()); !ok {
+						continue
+					}
+					path := filepath.Join(dir, e.Name())
+					isDir := e.IsDir()
+					if e.Type()&os.ModeSymlink != 0 {
+						target, err := os.Stat(path)
+						if err != nil {
+							stats.DiscoveryErrors++
+							continue
+						}
+						isDir = target.IsDir()
+					}
+					if isDir == (i < len(segs)-1) {
+						next = append(next, path)
+					}
+				}
+			}
+			paths = next
+		}
+		return paths
+	}
+	// WalkDir does not follow a symbolic link used as the walk root.
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		stats.DiscoveryErrors++
+		return nil
+	}
 	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
+		if err != nil {
+			stats.DiscoveryErrors++
+			return nil
+		}
+		if !d.IsDir() {
 			if rel, err := filepath.Rel(root, p); err == nil && matchGlobSegments(segs[pref:], strings.Split(filepath.ToSlash(rel), "/")) {
 				matches = append(matches, p)
 			}
@@ -224,6 +312,10 @@ func inferSourceLabel(src config.SourceSpec, idx int) string {
 
 // DiscoverChatFiles finds JSONL transcript files strictly from configured or explicit sources.
 func DiscoverChatFiles(sources []config.SourceSpec, limitPerSource int, base string) []ChatFileRef {
+	return discoverChatFiles(sources, limitPerSource, base, make(sourceCounts))
+}
+
+func discoverChatFiles(sources []config.SourceSpec, limitPerSource int, base string, counts sourceCounts) []ChatFileRef {
 	if sources == nil {
 		cfg, _ := config.Load(base, false)
 		sources = cfg.HistorySources
@@ -242,15 +334,30 @@ func DiscoverChatFiles(sources []config.SourceSpec, limitPerSource int, base str
 			path  string
 		}
 		var matched []dated
-		for _, rawP := range GlobFiles(pat) {
+		stats := counts.source(label)
+		paths := globFiles(pat, stats)
+		if len(paths) == 0 {
+			stats.EmptyPatterns++
+		}
+		for _, rawP := range paths {
+			stats.Matched++
 			abs, err := canonicalPath(rawP)
 			if err != nil {
+				stats.Unreadable++
 				continue
 			}
-			if info, err := os.Stat(abs); err == nil && !info.IsDir() && !seen[abs] {
-				seen[abs] = true
-				matched = append(matched, dated{float64(info.ModTime().UnixNano()) / 1e9, abs})
+			if seen[abs] {
+				stats.DuplicatePaths++
+				continue
 			}
+			info, err := os.Stat(abs)
+			if err != nil || !info.Mode().IsRegular() {
+				stats.Unreadable++
+				continue
+			}
+			seen[abs] = true
+			stats.NotScanned++
+			matched = append(matched, dated{float64(info.ModTime().UnixNano()) / 1e9, abs})
 		}
 		slices.SortFunc(matched, func(a, b dated) int {
 			return cmp.Or(cmp.Compare(b.mtime, a.mtime), cmp.Compare(a.path, b.path))
@@ -580,8 +687,13 @@ func isAutomatedSingleTurnPrompt(text string) bool {
 	}
 	low := strings.ToLower(strings.TrimSpace(text))
 	head := low
-	if r := []rune(low); len(r) > 600 {
-		head = string(r[:600])
+	n := 0
+	for offset := range low {
+		if n == 600 {
+			head = low[:offset]
+			break
+		}
+		n++
 	}
 	for _, cue := range automatedSingleTurnCues {
 		if strings.Contains(head, cue) {
@@ -693,42 +805,52 @@ func findZstdBinary() string {
 // ZstdAvailable reports whether the `zstd` binary is installed on PATH or standard Homebrew paths.
 func ZstdAvailable() bool { return findZstdBinary() != "" }
 
-func openTranscriptReader(path string) (io.Reader, func(), error) {
-	low, noop := strings.ToLower(path), func() {}
+// The finalizer checks decompression status at EOF. An intentional early stop
+// must terminate the producer without treating a broken pipe as corruption.
+func openTranscriptReader(path string) (io.Reader, func(early bool) error, error) {
+	low := strings.ToLower(path)
 	if strings.HasSuffix(low, ".zst") {
 		zstdPath := findZstdBinary()
 		if zstdPath == "" {
-			return nil, noop, exec.ErrNotFound
+			return nil, nil, exec.ErrNotFound
 		}
 		cmd := exec.Command(zstdPath, "-dc", "--", path)
 		stdout, err := cmd.StdoutPipe()
-		if err != nil || cmd.Start() != nil {
-			return nil, noop, cmp.Or(err, io.EOF)
+		if err != nil {
+			return nil, nil, err
 		}
-		return stdout, func() {
-			_ = stdout.Close()
-			if cmd.Process != nil {
+		if err := cmd.Start(); err != nil {
+			return nil, nil, err
+		}
+		return stdout, func(early bool) error {
+			if early {
+				_ = stdout.Close()
 				_ = cmd.Process.Kill()
+				_ = cmd.Wait()
+				return nil
 			}
-			_ = cmd.Wait()
+			return cmd.Wait()
 		}, nil
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, noop, err
+		return nil, nil, err
 	}
 	if strings.HasSuffix(low, ".gz") {
 		gz, err := gzip.NewReader(f)
 		if err != nil {
 			_ = f.Close()
-			return nil, noop, err
+			return nil, nil, err
 		}
-		return gz, func() { _ = gz.Close(); _ = f.Close() }, nil
+		return gz, func(bool) error { return errors.Join(gz.Close(), f.Close()) }, nil
 	}
-	return f, func() { _ = f.Close() }, nil
+	return f, func(bool) error { return f.Close() }, nil
 }
 
 type chatParser struct {
+	limits                                transcriptLimits
+	info                                  readInfo
+	retained                              int
 	userMsgs, asstMsgs, searchQueries     []string
 	toolCalls, searchCalls, tokensTotal   int
 	firstTS                               float64
@@ -739,21 +861,36 @@ type chatParser struct {
 	sessionHookSeen                       map[string]bool
 	model                                 string
 	seenRealModel, seenSynthetic          bool
-	skippedAutomated, seenSysMessage      bool
+	seenSysMessage, skippingAutoTurn      bool
+}
+
+// Large streams can be almost entirely retained prompts or small tool events.
+// Charge their text and an allowance for the corresponding slice entries.
+func (p *chatParser) reserve(n int) bool {
+	if p.limits.maxRetained == 0 {
+		return true
+	}
+	if n > p.limits.maxRetained-p.retained {
+		p.retained = p.limits.maxRetained
+		p.info.Truncated = true
+		return false
+	}
+	p.retained += n
+	return true
 }
 
 func (p *chatParser) recordModel(raw string) {
 	if m := strings.TrimSpace(raw); m != "" {
 		if strings.EqualFold(m, "<synthetic>") {
 			p.seenSynthetic = true
-		} else {
-			p.seenRealModel, p.model = true, cmp.Or(p.model, m)
+		} else if !p.seenRealModel && p.reserve(len(m)) {
+			p.seenRealModel, p.model = true, strings.Clone(m)
 		}
 	}
 }
 
 func (p *chatParser) addEvent(ev TurnEvent) {
-	if p.turnIdx >= 0 {
+	if p.turnIdx >= 0 && p.reserve(80) {
 		p.turns[p.turnIdx].Events = append(p.turns[p.turnIdx].Events, ev)
 	}
 }
@@ -771,11 +908,17 @@ func (p *chatParser) bumpIfDiff(kind string) {
 }
 
 func (p *chatParser) addAsstText(txt string) {
-	clipped := txt[:min(len(txt), 1200)]
-	if len(p.asstMsgs) < maxAsstMessages {
+	full := p.limits.maxRetained > 0
+	summary := full || len(p.asstMsgs) < maxAsstMessages
+	inTurn := p.turnIdx >= 0 && (full || len(p.turns[p.turnIdx].AssistantTexts) < 20)
+	if (!summary && !inTurn) || !p.reserve(min(len(txt), maxAsstTextBytes)+32) {
+		return
+	}
+	clipped := strings.Clone(txt[:min(len(txt), maxAsstTextBytes)])
+	if summary {
 		p.asstMsgs = append(p.asstMsgs, clipped)
 	}
-	if p.turnIdx >= 0 && len(p.turns[p.turnIdx].AssistantTexts) < 20 {
+	if inTurn {
 		p.turns[p.turnIdx].AssistantTexts = append(p.turns[p.turnIdx].AssistantTexts, clipped)
 	}
 }
@@ -791,8 +934,11 @@ func (p *chatParser) recordHookContext(txt string) {
 	if !getTranscriptRe().hookHint.MatchString(txt) {
 		return
 	}
-	snippet := txt[:min(len(txt), 2000)]
+	snippet := strings.Clone(txt[:min(len(txt), 2000)])
 	terms := extractHookTerms(snippet)
+	if !p.reserve(len(snippet) + 32 + 64*len(terms)) {
+		return
+	}
 	appendUniqueFold(&p.sessionHookTerms, p.sessionHookSeen, terms)
 	if p.turnIdx >= 0 && p.modelStep == 0 {
 		ct := &p.turns[p.turnIdx]
@@ -812,7 +958,14 @@ func (p *chatParser) startTurn(txt string, ts float64, hasTS bool) {
 		p.recordHookContext(txt)
 		return
 	}
-	if len(p.userMsgs) < maxUserMessages {
+	if len(p.userMsgs) >= p.limits.maxTurns {
+		p.info.TurnLimit = true
+		p.turnIdx = -1
+	} else if p.reserve(len(txt) + 160) {
+		if len(txt) > maxTurnAnalyzeBytes {
+			p.info.LongUserMessages++
+		}
+		txt = strings.Clone(txt)
 		p.userMsgs = append(p.userMsgs, txt)
 		var initTerms []string
 		appendUniqueFold(&initTerms, make(map[string]bool, len(p.pendingHookTerms)), p.pendingHookTerms)
@@ -821,8 +974,6 @@ func (p *chatParser) startTurn(txt string, ts float64, hasTS bool) {
 			HookContext: strings.TrimSpace(strings.Join(p.pendingHookCtx, "\n")), HookInjectedTerms: initTerms,
 		})
 		p.pendingHookCtx, p.pendingHookTerms, p.turnIdx = nil, nil, len(p.turns)-1
-	} else {
-		p.turnIdx = -1
 	}
 	p.modelStep = 0
 }
@@ -830,6 +981,12 @@ func (p *chatParser) startTurn(txt string, ts float64, hasTS bool) {
 func (p *chatParser) recordTool(name string, argsObj any, ts float64, hasTS bool, tok int) {
 	p.toolCalls++
 	isSearch, isMem, q := classifyToolCall(name, argsObj)
+	if q != "" {
+		if !p.reserve(len(q) + 16) {
+			return
+		}
+		q = strings.Clone(q)
+	}
 	if isSearch {
 		p.searchCalls++
 		if q != "" {
@@ -896,7 +1053,12 @@ func (p *chatParser) applyCodexTokens(pm map[string]any) {
 	if stepTok <= 0 || (cum != 0 && cum == p.prevCodexTotalTok) {
 		return
 	}
-	p.prevCodexTotalTok, p.tokensTotal = cum, p.tokensTotal+stepTok
+	// A later manual task can repeat the previous cumulative snapshot.
+	p.prevCodexTotalTok = cum
+	if p.skippingAutoTurn {
+		return
+	}
+	p.tokensTotal += stepTok
 	if p.turnIdx >= 0 {
 		evs := p.turns[p.turnIdx].Events
 		for i := len(evs) - 1; i >= 0; i-- {
@@ -908,44 +1070,70 @@ func (p *chatParser) applyCodexTokens(pm map[string]any) {
 	}
 }
 
+// A task boundary can isolate automation inside a human conversation.
+// Without a clear boundary, keep the conservative whole-session exclusion.
+func (p *chatParser) observeTurnTrigger(obj, pm map[string]any) {
+	started := asStr(pm["type"]) == "task_started"
+	var auto, composer bool
+	for _, value := range []any{obj["turn_trigger"], pm["turn_trigger"], asMap(pm["turn_attribution"])["turn_trigger"]} {
+		trigger := strings.ToLower(strings.TrimSpace(asStr(value)))
+		auto = auto || strings.Contains(trigger, "cron") || strings.Contains(trigger, "automation")
+		composer = composer || trigger == "composer"
+	}
+	switch {
+	case auto && (!started || composer):
+		p.info.Automated = true
+	case auto:
+		p.info.SkippedAutoTurns++
+		p.skippingAutoTurn = true
+		p.turnIdx, p.modelStep = -1, 0
+		p.pendingHookCtx, p.pendingHookTerms = nil, nil
+	case started && composer:
+		p.skippingAutoTurn = false
+	}
+}
+
 func (p *chatParser) processRecord(obj map[string]any) bool {
 	if obj == nil {
 		return false
 	}
 	msub, pm := asMap(obj["message"]), asMap(obj["payload"])
+	evType := asStr(obj["type"])
+	if evType == "session_meta" && (hasSubagentMetadata(obj) || isSkippedSessionMeta(pm)) {
+		p.info.Automated = true
+		return true
+	}
+	if evType == "event_msg" {
+		p.observeTurnTrigger(obj, pm)
+		if p.info.Automated {
+			return true
+		}
+	}
+	if p.skippingAutoTurn {
+		if evType == "event_msg" && asStr(pm["type"]) == "token_count" {
+			p.applyCodexTokens(pm)
+		}
+		return false
+	}
 	if isMeta, _ := obj["isMeta"].(bool); isMeta {
 		p.recordHookContext(extractContentText(firstMap(msub, obj)["content"]))
 		return false
 	}
 	if hasSubagentMetadata(obj) || hasSubagentMetadata(pm) {
-		p.skippedAutomated = true
+		p.info.Automated = true
 		return true
 	}
 	ts, hasTS := extractTS(obj)
 	if hasTS && p.firstTS == 0 {
 		p.firstTS = ts
 	}
-	evType := asStr(obj["type"])
 	p.recordModel(asStr(obj["model"]))
 	p.recordModel(asStr(pm["model"]))
 	p.recordModel(asStr(msub["model"]))
 	switch evType {
-	case "session_meta":
-		if isSkippedSessionMeta(pm) {
-			p.skippedAutomated = true
-			return true
-		}
-		return false
-	case "turn_context":
+	case "session_meta", "turn_context":
 		return false
 	case "event_msg":
-		for _, trig := range []any{obj["turn_trigger"], pm["turn_trigger"], asMap(pm["turn_attribution"])["turn_trigger"]} {
-			tl := strings.ToLower(asStr(trig))
-			if strings.Contains(tl, "cron") || strings.Contains(tl, "automation") {
-				p.skippedAutomated = true
-				return true
-			}
-		}
 		if asStr(pm["type"]) == "token_count" {
 			p.applyCodexTokens(pm)
 		}
@@ -961,7 +1149,7 @@ func (p *chatParser) processRecord(obj map[string]any) bool {
 		p.seenSysMessage = true
 		lowSys := strings.ToLower(sysTxt)
 		if strings.Contains(lowSys, "<subagent_reminder>") || strings.Contains(lowSys, "you are running as a subagent") {
-			p.skippedAutomated = true
+			p.info.Automated = true
 			return true
 		}
 		p.recordHookContext(sysTxt)
@@ -1039,47 +1227,79 @@ func (p *chatParser) processRecord(obj map[string]any) bool {
 	return false
 }
 
-func scanBoundedLines(r io.Reader, maxBytes, maxLineBytes int, onLine func(string) bool) bool {
-	br := bufio.NewReaderSize(io.LimitReader(r, int64(maxBytes)+1), 64*1024)
-	for bytesRead := 0; bytesRead < maxBytes; {
-		lineBytes, readErr := br.ReadBytes('\n')
-		if len(lineBytes) == 0 && readErr != nil {
-			break
+// Read one extra byte to distinguish EOF at the limit from a cut record.
+// ReadSlice lets us discard arbitrarily long lines without buffering them.
+func (p *chatParser) scanBoundedLines(r io.Reader, onLine func([]byte) bool) {
+	remaining, maxLine := p.limits.maxBytes, p.limits.maxLineBytes
+	br := bufio.NewReaderSize(io.LimitReader(r, int64(remaining)+1), 64<<10)
+	var partial []byte
+	oversized := false
+	for {
+		frag, err := br.ReadSlice('\n')
+		if len(frag) > remaining {
+			p.info.Truncated = true
+			return
 		}
-		bytesRead += len(lineBytes)
-		if len(lineBytes) <= maxLineBytes && onLine(string(lineBytes)) {
-			return true
+		remaining -= len(frag)
+		switch err {
+		case nil:
+			frag = frag[:len(frag)-1]
+		case io.EOF, bufio.ErrBufferFull:
+		default:
+			p.info.Unreadable = true
+			return
 		}
-		if readErr != nil {
-			break
+		// Leave space for a CR split from the LF at a buffer boundary.
+		if len(partial)+len(frag)-1 > maxLine {
+			oversized = true
 		}
+		if !oversized && (len(partial) != 0 || err == bufio.ErrBufferFull) {
+			partial = append(partial, frag...)
+			frag = partial
+		}
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		line := bytes.TrimSuffix(frag, []byte{'\r'})
+		if oversized || len(line) > maxLine {
+			p.info.OversizedLines++
+		} else if (err != io.EOF || len(line) > 0) && onLine(line) {
+			return
+		}
+		if err == io.EOF || p.info.Truncated {
+			return
+		}
+		partial, oversized = partial[:0], false
 	}
-	return false
 }
 
-func (p *chatParser) parseMarkdown(r io.Reader, maxBytes, maxLineBytes int) {
-	var userBuf, asstBuf []string
+func (p *chatParser) parseMarkdown(r io.Reader) {
+	var userBuf, asstBuf strings.Builder
 	inFence := false
 	flushUser := func() {
-		if len(userBuf) > 0 {
-			p.startTurn(strings.TrimSpace(strings.Join(userBuf, "\n")), 0, false)
-			userBuf = nil
+		if userBuf.Len() > 0 {
+			p.startTurn(strings.TrimSpace(userBuf.String()), 0, false)
+			userBuf.Reset()
 		}
 	}
 	flushAsst := func() {
-		if len(asstBuf) > 0 {
-			if txt := strings.TrimSpace(strings.Join(asstBuf, "\n")); txt != "" {
+		if asstBuf.Len() > 0 {
+			if txt := strings.TrimSpace(asstBuf.String()); txt != "" {
 				if p.turnIdx >= 0 {
 					p.modelStep++
 				}
 				p.addAsstText(txt)
 				p.addEvent(TurnEvent{Kind: "asst", ModelStep: p.modelStep})
 			}
-			asstBuf = nil
+			asstBuf.Reset()
 		}
 	}
-	scanBoundedLines(r, maxBytes, maxLineBytes, func(raw string) bool {
-		line := strings.TrimRight(raw, "\r\n")
+	p.scanBoundedLines(r, func(raw []byte) bool {
+		if !utf8.Valid(raw) {
+			p.info.InvalidLines++
+			return false
+		}
+		line := string(raw)
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
 			inFence = !inFence
@@ -1088,17 +1308,30 @@ func (p *chatParser) parseMarkdown(r io.Reader, maxBytes, maxLineBytes int) {
 		case !inFence && strings.HasPrefix(trimmed, "#### "):
 			flushAsst()
 			if prompt := strings.TrimSpace(trimmed[5:]); prompt != "" {
-				userBuf = append(userBuf, prompt)
+				if userBuf.Len() > 0 {
+					userBuf.WriteByte('\n')
+				}
+				if n := p.limits.maxRetained; n > 0 && len(prompt)+userBuf.Len() > n-p.retained {
+					p.info.Truncated = true
+					userBuf.Reset()
+					return true
+				}
+				userBuf.WriteString(prompt)
 			}
 		case !inFence && strings.HasPrefix(trimmed, "# "):
 			flushUser()
 			flushAsst()
-		case len(userBuf) > 0 && trimmed == "":
+		case userBuf.Len() > 0 && trimmed == "":
 			flushUser()
 		default:
 			flushUser()
-			if p.turnIdx >= 0 && (trimmed != "" || len(asstBuf) > 0) {
-				asstBuf = append(asstBuf, line)
+			if p.turnIdx >= 0 && asstBuf.Len() < maxAsstTextBytes && (trimmed != "" || asstBuf.Len() > 0) {
+				if asstBuf.Len() == 0 {
+					line = strings.TrimSpace(line)
+				} else {
+					asstBuf.WriteByte('\n')
+				}
+				asstBuf.WriteString(line[:min(len(line), maxAsstTextBytes-asstBuf.Len())])
 			}
 		}
 		return false
@@ -1125,55 +1358,62 @@ func extractLineTSFast(line string) (float64, bool) {
 
 // fastHandleCodexLine avoids full map[string]any JSON decoding for massive transcript lines
 // whose payloads are ignored by processRecord (encrypted thought blocks, item_completed, tool outputs, world_state).
-func (p *chatParser) fastHandleCodexLine(line string) bool {
-	head := line[:min(len(line), 256)]
-	if strings.Contains(head, `"subagent"`) || strings.Contains(head, `"parent_thread_id"`) || strings.Contains(head, `"isSubagent"`) || strings.Contains(head, `"isMeta"`) {
+func (p *chatParser) fastHandleCodexLine(line []byte) bool {
+	head := string(line[:min(len(line), 256)])
+	if line[0] != '{' {
 		return false
 	}
+	contains := func(key string) bool { return bytes.Contains(line, []byte(key)) }
+	hasUsage := func() bool {
+		return strings.Contains(head, `"usage"`) || bytes.Contains(line[max(0, len(line)-256):], []byte(`"usage"`))
+	}
+	toolResult := false
 	switch {
 	case strings.Contains(head, `"type":"world_state"`), strings.Contains(head, `"type":"token_usage_record"`):
-		return true
 	case strings.Contains(head, `"type":"turn_context"`):
-		if !strings.Contains(head, `"model"`) && !strings.Contains(line, `"model"`) {
-			return true
+		if contains(`"model"`) {
+			return false
 		}
-		return false
 	case strings.Contains(head, `"type":"event_msg"`):
-		if !strings.Contains(head, `"token_count"`) && !strings.Contains(line, `"token_count"`) &&
-			!strings.Contains(line, `"turn_trigger"`) && !strings.Contains(line, `"subagent"`) {
-			return true
+		if contains(`"token_count"`) || contains(`"turn_trigger"`) || contains(`"subagent"`) {
+			return false
 		}
-		return false
 	case strings.Contains(head, `"type":"TOOL_RESULT"`), strings.Contains(head, `"type":"TOOL_OUTPUT"`), strings.Contains(head, `"type":"GENERIC"`):
-		if !strings.Contains(head, `"usage"`) && !strings.Contains(line, "Completed At:") &&
-			!strings.Contains(line[max(0, len(line)-256):], `"usage"`) {
-			ts, hasTS := extractLineTSFast(line)
-			if hasTS && p.firstTS == 0 {
-				p.firstTS = ts
-			}
-			p.addToolRes(ts, hasTS, 0)
-			return true
+		if hasUsage() || contains("Completed At:") {
+			return false
 		}
+		toolResult = true
 	case strings.Contains(head, `"type":"CHECKPOINT"`), strings.Contains(head, `"type":"ERROR_MESSAGE"`):
-		if !strings.Contains(head, `"usage"`) {
-			return true
+		if strings.Contains(head, `"usage"`) {
+			return false
 		}
 	case strings.Contains(head, `"type":"response_item"`):
-		if strings.Contains(head, `"encrypted_content"`) && !strings.Contains(head, `"usage"`) {
-			return true
+		toolResult = strings.Contains(head, `"type":"custom_tool_call_output"`) || strings.Contains(head, `"type":"function_call_output"`)
+		if hasUsage() || (!toolResult && !strings.Contains(head, `"encrypted_content"`)) {
+			return false
 		}
-		if (strings.Contains(head, `"type":"custom_tool_call_output"`) || strings.Contains(head, `"type":"function_call_output"`)) &&
-			!strings.Contains(head, `"usage"`) && !strings.Contains(line[max(0, len(line)-256):], `"usage"`) {
-			ts, hasTS := extractLineTSFast(line)
-			if hasTS && p.firstTS == 0 {
-				p.firstTS = ts
-			}
-			p.addToolRes(ts, hasTS, 0)
-			return true
-		}
+	default:
+		return false
 	}
-	return false
+	// Session flags can follow a large payload. Resolve their actual values
+	// through processRecord before accepting an otherwise ignorable record.
+	hasKey := func(key string) bool { return contains(`"` + key + `"`) }
+	if hasKey("isMeta") || slices.ContainsFunc(subagentBoolKeys, hasKey) || slices.ContainsFunc(subagentIDKeys, hasKey) {
+		return false
+	}
+	// Validate before mutating counters, but do not decode large ignored payloads.
+	if !json.Valid(line) {
+		p.info.InvalidLines++
+	} else if toolResult && !p.skippingAutoTurn {
+		ts, hasTS := extractLineTSFast(head)
+		if hasTS && p.firstTS == 0 {
+			p.firstTS = ts
+		}
+		p.addToolRes(ts, hasTS, 0)
+	}
+	return true
 }
+
 // ParseChatFile parses a `.jsonl`, `.jsonl.gz`, `.jsonl.zst`, single-document `.json`, or Markdown `.md`
 // transcript read-only up to maxBytes, skipping individual lines > maxLineBytes.
 func ParseChatFile(app, path string, maxBytes, maxLineBytes int) *ChatTurn {
@@ -1182,86 +1422,159 @@ func ParseChatFile(app, path string, maxBytes, maxLineBytes int) *ChatTurn {
 }
 
 func parseChatFileWithStatus(app, path string, maxBytes, maxLineBytes int) (*ChatTurn, bool) {
-	info, err := os.Stat(path)
-	if err != nil || info.IsDir() || info.Size() == 0 {
-		return nil, false
-	}
-	canon, _ := canonicalPath(path)
-	maxBytes, maxLineBytes = cmp.Or(maxBytes, DefaultMaxBytes), cmp.Or(maxLineBytes, DefaultMaxLineBytes)
-	r, cleanup, err := openTranscriptReader(path)
-	if err != nil {
-		return nil, false
-	}
-	defer cleanup()
+	limits := limitsForTranscript(false)
+	limits.maxBytes = cmp.Or(maxBytes, limits.maxBytes)
+	limits.maxLineBytes = cmp.Or(maxLineBytes, limits.maxLineBytes)
+	chat, info := readTranscript(app, path, limits)
+	return chat, info.Automated
+}
 
-	p, lowPath := &chatParser{turnIdx: -1, prevCodexTotalTok: -1, sessionHookSeen: make(map[string]bool)}, strings.ToLower(path)
+func parseTranscript(app, path string, full bool) (*ChatTurn, readInfo) {
+	limits := limitsForTranscript(full)
+	// Whole JSON documents must fit in memory even in a full audit.
+	if strings.HasSuffix(strings.ToLower(path), ".json") {
+		limits.maxBytes = DefaultMaxBytes
+	}
+	return readTranscript(app, path, limits)
+}
+
+func readTranscript(app, path string, limits transcriptLimits) (*ChatTurn, readInfo) {
+	fi, err := os.Stat(path)
+	if err != nil || !fi.Mode().IsRegular() {
+		return nil, readInfo{Unreadable: true}
+	}
+	low := strings.ToLower(path)
+	if strings.HasSuffix(low, ".json") && fi.Size() > int64(limits.maxBytes) {
+		return nil, readInfo{Truncated: true}
+	}
+	r, finish, err := openTranscriptReader(path)
+	if err != nil {
+		return nil, readInfo{Unreadable: true}
+	}
+	p := &chatParser{limits: limits, turnIdx: -1, prevCodexTotalTok: -1, sessionHookSeen: make(map[string]bool)}
 	switch {
-	case strings.HasSuffix(lowPath, ".md"):
-		p.parseMarkdown(r, maxBytes, maxLineBytes)
-	case strings.HasSuffix(lowPath, ".json"):
-		if info.Size() > int64(maxBytes) {
-			return nil, false
-		}
-		var doc any
-		dec := json.NewDecoder(io.LimitReader(r, int64(maxBytes)))
-		dec.UseNumber()
-		if dec.Decode(&doc) != nil || doc == nil {
-			return nil, false
-		}
-		var records []any
-		switch v := doc.(type) {
-		case []any:
-			records = v
-		case map[string]any:
-			p.recordModel(asStr(v["model"]))
-			for _, k := range []string{"messages", "conversation", "history"} {
-				if arr, ok := v[k].([]any); ok {
-					records = arr
-					break
-				}
-			}
-			if records == nil && p.processRecord(v) {
-				return nil, p.skippedAutomated
-			}
-		}
-		for _, el := range records {
-			if m := asMap(el); m != nil && p.processRecord(m) {
-				return nil, p.skippedAutomated
-			}
-		}
+	case strings.HasSuffix(low, ".md"):
+		p.parseMarkdown(r)
+	case strings.HasSuffix(low, ".json"):
+		p.parseDocument(r)
 	default:
-		aborted := scanBoundedLines(r, maxBytes, maxLineBytes, func(raw string) bool {
-			line := strings.TrimSpace(raw)
-			if line == "" {
+		p.scanBoundedLines(r, func(raw []byte) bool {
+			line := bytes.TrimSpace(raw)
+			if len(line) == 0 {
+				return false
+			}
+			if !utf8.Valid(line) {
+				p.info.InvalidLines++
 				return false
 			}
 			if p.fastHandleCodexLine(line) {
 				return false
 			}
 			var obj map[string]any
-			if json.Unmarshal([]byte(line), &obj) != nil || obj == nil {
+			if json.Unmarshal(line, &obj) != nil || obj == nil {
+				p.info.InvalidLines++
 				return false
 			}
 			return p.processRecord(obj)
 		})
-		if aborted {
-			return nil, p.skippedAutomated
-		}
+	}
+	if err := finish(p.info.Automated || p.info.Truncated || p.info.Unreadable); err != nil {
+		p.info.Unreadable, p.info.Automated = true, false
+	}
+	if p.info.Unreadable || p.info.Automated {
+		return nil, p.info
 	}
 	if len(p.userMsgs) == 0 {
-		return nil, p.skippedAutomated || (p.seenSysMessage && p.toolCalls > 0)
+		p.info.Automated = p.info.SkippedAutoTurns > 0 || (p.seenSysMessage && p.toolCalls > 0)
+		return nil, p.info
 	}
 	if p.seenSynthetic && !p.seenRealModel && p.toolCalls == 0 {
-		return nil, false
+		p.info.Synthetic = true
+		return nil, p.info
 	}
 	if isAutomatedSession(p.turns) {
-		return nil, true
+		p.info.Automated = true
+		return nil, p.info
 	}
+	canon, _ := canonicalPath(path)
 	return &ChatTurn{
 		SessionID: deriveSessionID(path), App: app, Path: canon, Model: p.model,
 		UserMessages: p.userMsgs, AssistantMessages: p.asstMsgs,
 		ToolCalls: p.toolCalls, SearchToolCalls: p.searchCalls, SearchQueries: p.searchQueries,
-		ApproxTokens: p.tokensTotal, Mtime: float64(info.ModTime().UnixNano()) / 1e9,
+		ApproxTokens: p.tokensTotal, Mtime: float64(fi.ModTime().UnixNano()) / 1e9,
 		FirstTS: p.firstTS, Turns: p.turns, HookInjectedTerms: p.sessionHookTerms,
-	}, false
+	}, p.info
+}
+
+func (p *chatParser) parseDocument(r io.Reader) {
+	var doc any
+	raw, readErr := io.ReadAll(io.LimitReader(r, int64(p.limits.maxBytes)+1))
+	if readErr != nil {
+		p.info.Unreadable = true
+		return
+	}
+	if len(raw) > p.limits.maxBytes {
+		p.info.Truncated = true
+		return
+	}
+	if !utf8.Valid(raw) {
+		p.info.InvalidLines++
+		return
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	err := dec.Decode(&doc)
+	if err == nil {
+		// A second top-level value, even a valid one, violates the document format.
+		_, err = dec.Token()
+		if err == io.EOF {
+			err = nil
+		} else if err == nil {
+			p.info.InvalidLines++
+			return
+		}
+	}
+	if err != nil {
+		var syntax *json.SyntaxError
+		switch {
+		case err == io.EOF:
+			// Empty document.
+		case err == io.ErrUnexpectedEOF || errors.As(err, &syntax):
+			p.info.InvalidLines++
+		default:
+			p.info.Unreadable = true
+		}
+		return
+	}
+	var records []any
+	switch v := doc.(type) {
+	case []any:
+		records = v
+	case map[string]any:
+		p.recordModel(asStr(v["model"]))
+		for _, k := range []string{"messages", "conversation", "history"} {
+			if arr, ok := v[k].([]any); ok {
+				records = arr
+				break
+			}
+		}
+		if records == nil {
+			p.processRecord(v)
+			return
+		}
+		if isSkippedSessionMeta(v) {
+			p.info.Automated = true
+			return
+		}
+	default:
+		p.info.InvalidLines++
+		return
+	}
+	for _, el := range records {
+		if obj := asMap(el); obj == nil {
+			p.info.InvalidLines++
+		} else if p.processRecord(obj) || p.info.Truncated {
+			return
+		}
+	}
 }

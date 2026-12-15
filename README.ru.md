@@ -1,4 +1,4 @@
-[English](README.md) · **Русский** · [Скачать словарь](https://github.com/rfc1180/englessias/releases/download/v0.5.1/ru-it.tsv) · [Установка](https://github.com/rfc1180/englessias/releases/latest)
+[English](README.md) · **Русский** · [Скачать словарь](https://github.com/rfc1180/englessias/releases/download/v0.6.0/ru-it.tsv) · [Установка](https://github.com/rfc1180/englessias/releases/latest)
 
 # Инглесиас — путь к проекту с первой фразы
 
@@ -44,7 +44,7 @@
 [Скачайте программу](https://github.com/rfc1180/englessias/releases/latest) для macOS, Linux или Windows. Для сборки из исходников понадобится Go 1.22 или новее.
 
 ```sh
-go install github.com/rfc1180/englessias/cmd/englessias@v0.5.1
+go install github.com/rfc1180/englessias/cmd/englessias@v0.6.0
 ```
 
 На macOS или Linux запустите пример в терминале. Он создаст временный файл и словарь, а при выходе удалит их. Настройки агента останутся прежними.
@@ -93,6 +93,25 @@ gh skill install rfc1180/englessias englessias-project-glossary --agent codex --
 ```sh
 gh skill install rfc1180/englessias englessias --agent codex --scope project
 ```
+
+## Как найти пропущенные названия в истории чатов
+
+Что агент искал снова и снова? Какие слова вы поправляли после диктовки? В версии 0.6.0 можно сверить выбранные чаты со старым словарём и проверить, какие подсказки изменятся. Анализ идёт локально.
+
+В примере `chats` содержит разрешённые для анализа переписки, а `names.txt` — список названий по одному на строке. Для сравнения нужны две полные версии словаря и отдельная подборка запросов в `check`.
+
+```sh
+englessias audit --source './chats/**/*.jsonl' --full --all-turns --uncovered \
+  --inventory names.txt --all-candidates --json
+englessias audit --source './check/**/*.jsonl' --full --lexicon before.json \
+  --compare-lexicon after.json --json
+```
+
+1. В `source_coverage` посмотрите, сколько чатов удалось прочитать. В `candidate_counts` сравните размер каждого списка с числом показанных строк.
+2. В `inventory_matches` ищите названия, которые не попали на первую страницу. `name_sessions` показывает, в скольких чатах встречалось это написание. Похожие слова в одной группе могут означать разное.
+3. В `replay` проверьте и добавленные, и исчезнувшие подсказки. При ограничении в одну подсказку новое слово может вытеснить нужную ссылку. Каждая просьба проверяется отдельно. [Как оценить результат](skills/englessias/SKILL.md#wave-4--replay-the-proposed-glossary).
+
+Храните отчёты локально. Даже с `--redact` в них могут остаться названия, текст поиска и пути к источникам.
 
 ## Русский словарь программиста для диктовки
 
@@ -191,12 +210,12 @@ englessias export --format tsv --out lexicon.tsv                  # бэкап �
 <details>
 <summary><strong>Продвинутые опции — для старта не нужны</strong></summary>
 
-- **Многоволновой аудит всего корпуса и инкрементальный `scan` (`--full`, `--uncovered`, `--control-cues`, `--sample-utterances`, `scan`):** команда `englessias audit --full --uncovered --all-turns --control-cues --sample-utterances 300 --json` находит непокрытые термины, аббревиатуры, фразы, короткие реплики, управляющие формулировки (с подавлением повторяющихся шаблонных строк), поправки и частые цели поиска (отмечая известные записи без `--ref`) по всей истории; `englessias scan --uncovered` (с `--advance` для обновления `scan_state.json`) быстро проверяет только новые чаты.
+- `englessias scan --uncovered` проверяет изменённые файлы после последней отметки. Параметр `--advance` сохраняет новую отметку, если чтение прошло без пропусков. При добавлении старых архивов снова запустите полный анализ.
 - **Проверка регрессий без побочных эффектов (`verify`):** проверяет позитивные и негативные ожидания по словарю (`englessias verify tests.tsv`), не трогая метрики и состояние сессий.
 - **Типы записей (`--kind term|phrase|ref`):** разделяют термины, фразы и ссылки при `remember` / `import` / `export`, сохраняя чистый `vocab-txt` для диктовки и полный `rules-md` для агентов.
 - **Массовый `import` (файлы и stdin):** `englessias import lexicon.tsv` (JSON, CSV, TSV или Markdown-таблицы) либо `englessias import - < glossary.md` (UTF-8 из stdin).
 - **Отладка срабатываний (`--explain`):** `englessias resolve "<фраза>" --explain --no-metrics` (или `--json --explain`) показывает токен, совпавшую форму, уверенность и причину отсева кандидатов (`not_when:<слово>`, `missing_when`).
-- **Автономный локальный HTML-отчёт и обезличенный Markdown:** `englessias audit --all-turns --html` сохраняет автономный HTML-отчёт (`0600 (Unix)`; добавьте `--redact` перед публикацией); `englessias audit --markdown --redact` выводит безопасный Markdown-отчёт с хэшами сессий и без текстов промптов.
+- `englessias audit --all-turns --html` сохраняет локальный отчёт. Параметр `--redact` скрывает примеры реплик и заменяет идентификаторы чатов хешами.
 - **Диагностика, `--ref`, охранники и гигиена (`doctor`, `impact`):** `englessias doctor --check-refs --check-guards` (или `--json`) проверяет окружение, целостность конфига и словаря, локальные пути `--ref` на диске, ошибки в охранниках `when:`/`not_when:` (самотриггеры, самоблокировки, короткие алиасы без охраны), `history_sources` и `zstd`; `englessias impact` также показывает шумные и неиспользуемые термины по телеметрии хука.
 - **Команды памяти в чате (только по opt-in):** `allow_inline_memory` по умолчанию `false`. При включении работают команды с начала строки (`запомни: X — Y`, `remember: X -> Y`, `убери из словаря X`), а фразы `"не запоминай"` / `"don't remember"` / `"no lexicon"` полностью отключают словарь на этот запрос.
 - **Универсальный хук:** `englessias hook --format standard|wrapped|antigravity|auto` (матрица подключения агентов — в [`SKILL.md`](skills/englessias/SKILL.md)).

@@ -4,6 +4,13 @@ All notable changes to `englessias` are documented here.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-15
+
+- See how many chat files were accepted, skipped, incomplete or unreadable per source. Full audits read longer streams and separate scheduled runs from manually started tasks in mixed chats.
+- Review every eligible row with `--all-candidates --json`. Compare names from an earlier vocabulary with `--inventory` and check the counts for each spelling.
+- Replay two complete glossaries on the same user messages with `audit --lexicon before.json --compare-lexicon after.json --json`. Check both newly emitted hints and earlier hints that disappeared.
+- Count repeated paths once, apply time windows before limiting the queue and keep the scan checkpoint unchanged on incomplete reads or missing input.
+
 ## [0.5.1] - 2026-12-15
 
 - GitHub CLI can install both agent skills by name. The full setup guide moved from `SKILL.md` to `skills/englessias/SKILL.md`. The quick example runs without access to chat history.

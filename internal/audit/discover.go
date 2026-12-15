@@ -67,7 +67,17 @@ func SaveScanState(state ScanState, base string) (string, error) {
 		return "", err
 	}
 	p := filepath.Join(root, "scan_state.json")
-	if err := config.AtomicWriteJSON(p, state); err != nil {
+	err = config.WithFileLock(filepath.Join(root, ".scan.lock"), func() error {
+		previous, ok, err := LoadScanState(root)
+		if err != nil {
+			return err
+		}
+		if ok && previous.LastScanTS > state.LastScanTS {
+			return errors.New("a newer checkpoint is already saved")
+		}
+		return config.AtomicWriteJSON(p, state)
+	})
+	if err != nil {
 		return "", err
 	}
 	return p, nil
@@ -75,9 +85,10 @@ func SaveScanState(state ScanState, base string) (string, error) {
 
 // RecurringPhraseRecord tracks a recurring 2-3 word user phrase across distinct live sessions.
 type RecurringPhraseRecord struct {
-	Phrase   string   `json:"phrase"`
-	Sessions int      `json:"sessions"`
-	Examples []string `json:"examples,omitempty"`
+	SourceSessions map[string]int `json:"source_sessions,omitempty"`
+	Phrase         string         `json:"phrase"`
+	Sessions       int            `json:"sessions"`
+	Examples       []string       `json:"examples,omitempty"`
 }
 
 // CorrectionRecord captures an explicit user self-correction or dictation repair statement.
@@ -91,11 +102,12 @@ type CorrectionRecord struct {
 
 // SearchTargetRecord tracks a normalized search target repeatedly queried across live sessions.
 type SearchTargetRecord struct {
-	Target      string `json:"target"`
-	Sessions    int    `json:"sessions"`
-	SearchCalls int    `json:"search_calls"`
-	ToolKind    string `json:"tool_kind"`
-	NeedsRef    bool   `json:"needs_ref,omitempty"`
+	SourceSessions map[string]int `json:"source_sessions,omitempty"`
+	Target         string         `json:"target"`
+	Sessions       int            `json:"sessions"`
+	SearchCalls    int            `json:"search_calls"`
+	ToolKind       string         `json:"tool_kind"`
+	NeedsRef       bool           `json:"needs_ref,omitempty"`
 }
 
 // CoverageStats summarizes how much of the discovered vocabulary is already covered by the loaded lexicon.
@@ -122,12 +134,12 @@ type correctionRule struct {
 }
 
 type discoverRegexSet struct {
-	inlineCode   *regexp.Regexp
-	hexBlob      *regexp.Regexp
-	extGlob      *regexp.Regexp
-	corrections  []correctionRule
-	ruNotXButY   *regexp.Regexp
-	enNotXButY   *regexp.Regexp
+	inlineCode  *regexp.Regexp
+	hexBlob     *regexp.Regexp
+	extGlob     *regexp.Regexp
+	corrections []correctionRule
+	ruNotXButY  *regexp.Regexp
+	enNotXButY  *regexp.Regexp
 }
 
 var (
@@ -257,7 +269,7 @@ func isValidPhraseToken(tok string) bool {
 }
 
 const (
-	templateMinRunes    = 180
+	templateMinRunes        = 180
 	templatePrefixRunes     = 70
 	templateMinSessions     = 4
 	boilerplateTurnMinRunes = 120
@@ -622,11 +634,10 @@ func rankRecurringPhrases(
 	return out
 }
 
-
 type rawCorrectionMatch struct {
-	ts        float64
-	normKey   string
-	rec       CorrectionRecord
+	ts      float64
+	normKey string
+	rec     CorrectionRecord
 }
 
 func extractCorrectionMatchesPrepared(prep preparedSnippet, dateStr, source, sessionID string, ts float64, redact bool) []rawCorrectionMatch {
@@ -734,9 +745,6 @@ func rankCorrections(items []rawCorrectionMatch) []CorrectionRecord {
 		}
 		seen[it.normKey] = true
 		out = append(out, it.rec)
-		if len(out) >= maxCorrectionsOut {
-			break
-		}
 	}
 	return out
 }

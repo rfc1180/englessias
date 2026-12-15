@@ -30,13 +30,13 @@ const (
 )
 
 type auditRegexSet struct {
-	clarification, agentConfusion, xmlTag, redactedTag, nonAlnumASCII *regexp.Regexp
-	toolMemory, toolGrep, toolFind, toolPatternVal, homePathPrefix    *regexp.Regexp
+	clarification, agentConfusion, xmlTag, redactedTag, nonAlnumASCII  *regexp.Regexp
+	toolMemory, toolGrep, toolFind, toolPatternVal, homePathPrefix     *regexp.Regexp
 	techHostID, snippetURL, snippetLocalPath, snippetUUID, emptyParens *regexp.Regexp
 }
 
 var (
-	routineTechWords = linguistics.WordSet(`api json jsonl yaml yml toml xml html http https css sql git file files dir test tests main init diff log logs path port host url uri ssh ssl tls dns tcp udp cpu ram gpu ssd env src bin tmp app web dev cli sdk utf ascii regex grep ripgrep find bash zsh npm pip node python script config status error debug info warn true false null none build check code line text data list name type value key item user func class import export return async await const index query token tokens server client branch commit bytes truncated com org net www run_command read_file write_file edit_file stdout stderr stdin exit output current existing exists required completes cover evidence documents scope context runtime worktree browser exec scratch antigravity-cli user_input tool_calls system_message planner_response tool_result tool_output session_meta turn_context event_msg response_item input_text output_text function_call custom_tool_call tool_use cache session sessions progress private public markdown`)
+	routineTechWords   = linguistics.WordSet(`api json jsonl yaml yml toml xml html http https css sql git file files dir test tests main init diff log logs path port host url uri ssh ssl tls dns tcp udp cpu ram gpu ssd env src bin tmp app web dev cli sdk utf ascii regex grep ripgrep find bash zsh npm pip node python script config status error debug info warn true false null none build check code line text data list name type value key item user func class import export return async await const index query token tokens server client branch commit bytes truncated com org net www run_command read_file write_file edit_file stdout stderr stdin exit output current existing exists required completes cover evidence documents scope context runtime worktree browser exec scratch antigravity-cli user_input tool_calls system_message planner_response tool_result tool_output session_meta turn_context event_msg response_item input_text output_text function_call custom_tool_call tool_use cache session sessions progress private public markdown`)
 	auditCommonRuWords = linguistics.WordSet(`кэш кеш кэша кеша кэшу кешу кэше кеше кэшем кешем кэшей кешей исследование исследования исследований исследовать исследуй исследовал исследовала исследовали исследовании исследованию исследованием исследованиям исследованиях компания компании компаний компаниям компанию компанией компаниею компаниями компаниях почта почты почте почту почтой почтою почтам почтами почтах почти превью архив архива архиву архиве архивом архивы архивов архивам архивах архивами архивный архивная архивное архивные архивного архивных мышление мышления мышлению мышлении мышлением леверидж левериджа левериджу левериджем леверидже левериджи`)
 
 	// Strictly inflectional Russian noun/adjective case endings for unsupervised audit clustering
@@ -492,6 +492,9 @@ func anonSessionID(sessionID string) string {
 
 // AuditOptions configures RunAudit.
 type AuditOptions struct {
+	Replay                             *Replay
+	Inventory                          Inventory
+	AllCandidates                      bool
 	Limit, Days, TopSessions, TopTerms int
 	SampleUtterances                   int
 	Full                               bool
@@ -522,12 +525,14 @@ type FrictionSessionRecord struct {
 
 // RecurringTermRecord tracks a recurring or hunted candidate term cluster.
 type RecurringTermRecord struct {
-	Term         string   `json:"term"`
-	Variants     []string `json:"variants,omitempty"`
-	Sessions     int      `json:"sessions"`
-	PainSessions int      `json:"pain_sessions"`
-	FrictionSec  float64  `json:"friction_sec"`
-	Examples     []string `json:"examples,omitempty"`
+	SpellingSessions map[string]int `json:"spelling_sessions,omitempty"`
+	SourceSessions   map[string]int `json:"source_sessions,omitempty"`
+	Term             string         `json:"term"`
+	Variants         []string       `json:"variants,omitempty"`
+	Sessions         int            `json:"sessions"`
+	PainSessions     int            `json:"pain_sessions"`
+	FrictionSec      float64        `json:"friction_sec"`
+	Examples         []string       `json:"examples,omitempty"`
 }
 
 // DailyPoint summarizes term-friction metrics for a single UTC calendar day.
@@ -541,47 +546,53 @@ type DailyPoint struct {
 
 // AuditReport is the JSON/Markdown/HTML output of `englessias audit`.
 type AuditReport struct {
-	GeneratedAt               string                  `json:"generated_at"`
-	BaselineTS                float64                 `json:"baseline_ts"`
-	SessionsScanned           int                     `json:"sessions_scanned"`
-	SkippedAutomatedSessions  int                     `json:"skipped_automated_sessions,omitempty"`
-	Sources                   map[string]int          `json:"sources"`
-	Models                    map[string]int          `json:"models,omitempty"`
-	SourcesUsed               []config.SourceSpec     `json:"sources_used"`
-	UserMessages              int                     `json:"user_messages"`
-	ChatsWithTermFriction     int                     `json:"chats_with_term_friction"`
-	ChatsWithTermFrictionPct  float64                 `json:"chats_with_term_friction_pct"`
-	ClarificationSessions     int                     `json:"clarification_sessions"`
-	AgentConfusionSessions    int                     `json:"agent_confusion_sessions"`
-	MemoryLookupSessions      int                     `json:"memory_lookup_sessions"`
-	CrossScriptSearchSessions int                     `json:"cross_script_search_sessions"`
-	TargetedSearchSessions    int                     `json:"targeted_search_sessions"`
-	HookAssistedSessions      int                     `json:"hook_assisted_sessions"`
-	TargetedSearchCalls       int                     `json:"targeted_search_calls"`
-	TotalSearchToolCalls      int                     `json:"total_search_tool_calls"`
-	FrictionWallTimeSec       float64                 `json:"friction_wall_time_sec"`
-	FrictionWallTimeMin       float64                 `json:"friction_wall_time_min"`
-	FrictionSecMedian         float64                 `json:"friction_sec_median"`
-	FrictionSecMean           float64                 `json:"friction_sec_mean"`
-	FrictionSecP90            float64                 `json:"friction_sec_p90"`
-	FrictionSecMax            float64                 `json:"friction_sec_max"`
-	FrictionTokens            int                     `json:"friction_tokens"`
-	ToolBreakdown             map[string]int          `json:"tool_breakdown,omitempty"`
-	DailyTrend                []DailyPoint            `json:"daily_trend,omitempty"`
-	TopFrictionSessions       []FrictionSessionRecord `json:"top_friction_sessions"`
-	TopRecurringTerms         []RecurringTermRecord   `json:"top_recurring_terms"`
-	TopRecurringAcronyms      []RecurringTermRecord   `json:"top_recurring_acronyms,omitempty"`
-	TopRecurringPhrases       []RecurringPhraseRecord `json:"top_recurring_phrases,omitempty"`
-	TopShortUtterances        []RecurringPhraseRecord `json:"top_short_utterances,omitempty"`
-	ShortUtteranceSample      []RecurringPhraseRecord `json:"short_utterance_sample,omitempty"`
-	ControlLanguageCues       []RecurringPhraseRecord `json:"control_language_cues,omitempty"`
-	DetectedCorrections       []CorrectionRecord      `json:"detected_corrections,omitempty"`
-	RecurringSearchTargets    []SearchTargetRecord    `json:"recurring_search_targets,omitempty"`
-	CoverageStats             *CoverageStats          `json:"coverage_stats,omitempty"`
-	CheckpointSinceTS         float64                 `json:"checkpoint_since_ts,omitempty"`
-	CheckpointSavedTo         string                  `json:"checkpoint_saved_to,omitempty"`
-	BaselineSavedTo           string                  `json:"baseline_saved_to,omitempty"`
-	BaselineWarning           string                  `json:"baseline_warning,omitempty"`
+	Replay                    *ReplayReport              `json:"replay,omitempty"`
+	InventoryChecked          int                        `json:"inventory_checked,omitempty"`
+	InventoryMatches          []InventoryMatch           `json:"inventory_matches,omitempty"`
+	SourceCoverage            map[string]*SourceCoverage `json:"source_coverage"`
+	CandidateCounts           map[string]CandidateCount  `json:"candidate_counts"`
+	CheckpointWarning         string                     `json:"checkpoint_warning,omitempty"`
+	GeneratedAt               string                     `json:"generated_at"`
+	BaselineTS                float64                    `json:"baseline_ts"`
+	SessionsScanned           int                        `json:"sessions_scanned"`
+	SkippedAutomatedSessions  int                        `json:"skipped_automated_sessions,omitempty"`
+	Sources                   map[string]int             `json:"sources"`
+	Models                    map[string]int             `json:"models,omitempty"`
+	SourcesUsed               []config.SourceSpec        `json:"sources_used"`
+	UserMessages              int                        `json:"user_messages"`
+	ChatsWithTermFriction     int                        `json:"chats_with_term_friction"`
+	ChatsWithTermFrictionPct  float64                    `json:"chats_with_term_friction_pct"`
+	ClarificationSessions     int                        `json:"clarification_sessions"`
+	AgentConfusionSessions    int                        `json:"agent_confusion_sessions"`
+	MemoryLookupSessions      int                        `json:"memory_lookup_sessions"`
+	CrossScriptSearchSessions int                        `json:"cross_script_search_sessions"`
+	TargetedSearchSessions    int                        `json:"targeted_search_sessions"`
+	HookAssistedSessions      int                        `json:"hook_assisted_sessions"`
+	TargetedSearchCalls       int                        `json:"targeted_search_calls"`
+	TotalSearchToolCalls      int                        `json:"total_search_tool_calls"`
+	FrictionWallTimeSec       float64                    `json:"friction_wall_time_sec"`
+	FrictionWallTimeMin       float64                    `json:"friction_wall_time_min"`
+	FrictionSecMedian         float64                    `json:"friction_sec_median"`
+	FrictionSecMean           float64                    `json:"friction_sec_mean"`
+	FrictionSecP90            float64                    `json:"friction_sec_p90"`
+	FrictionSecMax            float64                    `json:"friction_sec_max"`
+	FrictionTokens            int                        `json:"friction_tokens"`
+	ToolBreakdown             map[string]int             `json:"tool_breakdown,omitempty"`
+	DailyTrend                []DailyPoint               `json:"daily_trend,omitempty"`
+	TopFrictionSessions       []FrictionSessionRecord    `json:"top_friction_sessions"`
+	TopRecurringTerms         []RecurringTermRecord      `json:"top_recurring_terms"`
+	TopRecurringAcronyms      []RecurringTermRecord      `json:"top_recurring_acronyms,omitempty"`
+	TopRecurringPhrases       []RecurringPhraseRecord    `json:"top_recurring_phrases,omitempty"`
+	TopShortUtterances        []RecurringPhraseRecord    `json:"top_short_utterances,omitempty"`
+	ShortUtteranceSample      []RecurringPhraseRecord    `json:"short_utterance_sample,omitempty"`
+	ControlLanguageCues       []RecurringPhraseRecord    `json:"control_language_cues,omitempty"`
+	DetectedCorrections       []CorrectionRecord         `json:"detected_corrections,omitempty"`
+	RecurringSearchTargets    []SearchTargetRecord       `json:"recurring_search_targets,omitempty"`
+	CoverageStats             *CoverageStats             `json:"coverage_stats,omitempty"`
+	CheckpointSinceTS         float64                    `json:"checkpoint_since_ts,omitempty"`
+	CheckpointSavedTo         string                     `json:"checkpoint_saved_to,omitempty"`
+	BaselineSavedTo           string                     `json:"baseline_saved_to,omitempty"`
+	BaselineWarning           string                     `json:"baseline_warning,omitempty"`
 }
 
 func sortedMapKeys[V any](m map[string]V) []string {
@@ -634,6 +645,7 @@ func sumFrictionSteps(t ParsedTurn, frictionSteps map[int]bool) (sec float64, to
 
 // RunAudit scans local JSONL sessions read-only and quantifies term-lookup friction.
 func RunAudit(opts AuditOptions) AuditReport {
+	scanStartTS := float64(time.Now().UnixNano()) / 1e9
 	effectiveLimit := cmp.Or(opts.Limit, 80)
 	if opts.Full {
 		effectiveLimit = maxFullCorpusFiles
@@ -661,12 +673,17 @@ func RunAudit(opts AuditOptions) AuditReport {
 	if sourcesUsed == nil {
 		sourcesUsed = []config.SourceSpec{}
 	}
+	counts := make(sourceCounts)
 	if files == nil {
-		discoverCap := max(400, effectiveLimit*8)
-		if opts.Full {
-			discoverCap = maxFullCorpusFiles
+		// Classify every file by date before bounding the queues. Otherwise
+		// old files beyond the discovery cap look like pending new work.
+		files = discoverChatFiles(sourcesUsed, math.MaxInt, opts.Base, counts)
+	} else {
+		for _, ref := range files {
+			stats := counts.source(ref.App)
+			stats.Matched++
+			stats.NotScanned++
 		}
-		files = DiscoverChatFiles(opts.Sources, discoverCap, opts.Base)
 	}
 
 	type datedFile struct {
@@ -691,6 +708,7 @@ func RunAudit(opts AuditOptions) AuditReport {
 		corrections        []rawCorrectionMatch
 	}
 	type sessionAnalysis struct {
+		replay              *ReplayReport
 		app                 string
 		model               string
 		userMessages        int
@@ -731,9 +749,9 @@ func RunAudit(opts AuditOptions) AuditReport {
 		frictionRec         FrictionSessionRecord
 	}
 	type fileParseResult struct {
-		mtime       float64
-		skippedAuto bool
-		analysis    *sessionAnalysis
+		app      string
+		info     readInfo
+		analysis *sessionAnalysis
 	}
 	type sourceQueue struct {
 		app      string
@@ -757,7 +775,12 @@ func RunAudit(opts AuditOptions) AuditReport {
 					queues = append(queues, q)
 				}
 				q.files = append(q.files, datedFile{mt, ref})
+			} else {
+				counts[ref.App].OutsideWindow++
+				counts[ref.App].NotScanned--
 			}
+		} else {
+			counts[ref.App].record(readInfo{Unreadable: true}, 0)
 		}
 	}
 	for _, q := range queues {
@@ -767,14 +790,17 @@ func RunAudit(opts AuditOptions) AuditReport {
 	}
 
 	now := time.Now().UTC()
-	scanStartTS := float64(now.UnixNano()) / 1e9
 	rep := AuditReport{
+		SourceCoverage: counts, CandidateCounts: make(map[string]CandidateCount),
 		GeneratedAt: now.Format("2006-01-02T15:04:05Z"), BaselineTS: math.Round(float64(now.UnixNano())/1e6) / 1000.0,
 		Sources: make(map[string]int), SourcesUsed: sourcesUsed,
 		ToolBreakdown:     map[string]int{"grep_search": 0, "find_ls": 0, "memory_history": 0, "other_search": 0},
 		CheckpointSinceTS: checkpointSinceTS,
 	}
 
+	if opts.Replay != nil {
+		rep.Replay = &ReplayReport{AddedTerms: map[string]int{}, RemovedTerms: map[string]int{}}
+	}
 	var frictionSessSecs []float64
 	var frictionRecords []FrictionSessionRecord
 	termSessSet := make(map[string]map[int]bool)
@@ -864,6 +890,9 @@ func RunAudit(opts AuditOptions) AuditReport {
 			}
 		}
 
+		if opts.Replay != nil {
+			sa.replay = opts.Replay.compare(chat, opts.Redact)
+		}
 		turns := chat.Turns
 		if len(turns) == 0 {
 			for _, m := range chat.UserMessages {
@@ -1234,9 +1263,19 @@ func RunAudit(opts AuditOptions) AuditReport {
 		return sa
 	}
 
+	var sessionSources map[int]string
+	if opts.AllCandidates || len(opts.Inventory) > 0 {
+		sessionSources = make(map[int]string)
+	}
 	mergeAnalysis := func(sa *sessionAnalysis) {
+		if sa.replay != nil {
+			rep.Replay.merge(sa.replay)
+		}
 		rep.SessionsScanned++
 		sessNum := rep.SessionsScanned
+		if sessionSources != nil {
+			sessionSources[sessNum] = sa.app
+		}
 		rep.Sources[sa.app]++
 		if sa.model != "" {
 			if rep.Models == nil {
@@ -1382,6 +1421,27 @@ func RunAudit(opts AuditOptions) AuditReport {
 		frictionRecords = append(frictionRecords, sa.frictionRec)
 	}
 
+	parseFile := func(df datedFile) fileParseResult {
+		chat, info := parseTranscript(df.ref.App, df.ref.Path, opts.Full)
+		res := fileParseResult{app: df.ref.App, info: info}
+		if chat != nil {
+			res.analysis = analyzeChat(df.ref.App, chat)
+		}
+		return res
+	}
+	consume := func(res fileParseResult) bool {
+		if res.analysis == nil {
+			counts[res.app].record(res.info, 0)
+			if res.info.Automated {
+				rep.SkippedAutomatedSessions++
+			}
+			return false
+		}
+		counts[res.app].record(res.info, res.analysis.userMessages)
+		mergeAnalysis(res.analysis)
+		return true
+	}
+
 	// Bounded worker pool for parallel file parsing + per-session extraction.
 	workers := min(max(1, runtime.NumCPU()), 8)
 	parseBatch := func(jobs []datedFile) []fileParseResult {
@@ -1391,11 +1451,7 @@ func RunAudit(opts AuditOptions) AuditReport {
 		}
 		if len(jobs) == 1 || workers == 1 {
 			for i, df := range jobs {
-				chat, skippedAuto := parseChatFileWithStatus(df.ref.App, df.ref.Path, DefaultMaxBytes, DefaultMaxLineBytes)
-				res := fileParseResult{mtime: df.mtime, skippedAuto: skippedAuto}
-				if chat != nil {
-					res.analysis = analyzeChat(df.ref.App, chat)
-				}
+				res := parseFile(df)
 				results[i] = res
 			}
 			return results
@@ -1413,11 +1469,7 @@ func RunAudit(opts AuditOptions) AuditReport {
 				defer wg.Done()
 				for i := range ch {
 					df := jobs[i]
-					chat, skippedAuto := parseChatFileWithStatus(df.ref.App, df.ref.Path, DefaultMaxBytes, DefaultMaxLineBytes)
-					res := fileParseResult{mtime: df.mtime, skippedAuto: skippedAuto}
-					if chat != nil {
-						res.analysis = analyzeChat(df.ref.App, chat)
-					}
+					res := parseFile(df)
 					results[i] = res
 				}
 			}()
@@ -1432,7 +1484,6 @@ func RunAudit(opts AuditOptions) AuditReport {
 	if opts.Full {
 		maxAttemptsPerSource = maxFullCorpusFiles
 	}
-	maxSeenMtime := 0.0
 
 	if opts.Full {
 		// In full-corpus mode every discovered file (up to maxAttemptsPerSource per source) is parsed.
@@ -1468,11 +1519,7 @@ func RunAudit(opts AuditOptions) AuditReport {
 					defer wg.Done()
 					for i := range jobCh {
 						df := allJobs[i]
-						chat, skippedAuto := parseChatFileWithStatus(df.ref.App, df.ref.Path, DefaultMaxBytes, DefaultMaxLineBytes)
-						res := fileParseResult{mtime: df.mtime, skippedAuto: skippedAuto}
-						if chat != nil {
-							res.analysis = analyzeChat(df.ref.App, chat)
-						}
+						res := parseFile(df)
 						resCh <- indexedRes{idx: i, res: res}
 					}
 				}()
@@ -1499,16 +1546,7 @@ func RunAudit(opts AuditOptions) AuditReport {
 					if rep.SessionsScanned >= effectiveLimit {
 						continue
 					}
-					if res.mtime > maxSeenMtime {
-						maxSeenMtime = res.mtime
-					}
-					if res.analysis == nil {
-						if res.skippedAuto {
-							rep.SkippedAutomatedSessions++
-						}
-						continue
-					}
-					mergeAnalysis(res.analysis)
+					consume(res)
 				}
 			}
 		}
@@ -1566,16 +1604,9 @@ func RunAudit(opts AuditOptions) AuditReport {
 					}
 					res := q.buf[q.bufIdx]
 					q.bufIdx++
-					if res.mtime > maxSeenMtime {
-						maxSeenMtime = res.mtime
-					}
-					if res.analysis == nil {
-						if res.skippedAuto {
-							rep.SkippedAutomatedSessions++
-						}
+					if !consume(res) {
 						continue
 					}
-					mergeAnalysis(res.analysis)
 					progressed = true
 					break
 				}
@@ -1659,7 +1690,7 @@ func RunAudit(opts AuditOptions) AuditReport {
 
 	allTerms := clusterAndRankTerms(
 		termSessSet, termPainSessSet, termSessSec, termExplicitHunted,
-		termPainExamples, termAnyExamples, langs, opts.Redact, 0,
+		termPainExamples, termAnyExamples, langs, opts.Redact, 0, sessionSources,
 	)
 	allAcronyms := rankRecurringAcronyms(
 		acronymSessSet, acronymPainSessSet, acronymPainExamples, acronymAnyExamples, opts.Redact, 0,
@@ -1791,36 +1822,39 @@ func RunAudit(opts AuditOptions) AuditReport {
 		rep.CoverageStats = stats
 	}
 
-	if len(allTerms) > maxTopTerms {
-		allTerms = allTerms[:maxTopTerms]
+	if opts.AllCandidates || len(opts.Inventory) > 0 {
+		for i, r := range allAcronyms {
+			allAcronyms[i].SourceSessions = sessionCounts(sessionSources, acronymSessSet[r.Term])
+		}
+		for i, r := range allTargets {
+			allTargets[i].SourceSessions = sessionCounts(sessionSources, targetSessSet[r.Target])
+		}
+		addSources := func(rows []RecurringPhraseRecord, bySession map[string]map[int]bool) {
+			for i, r := range rows {
+				rows[i].SourceSessions = sessionCounts(sessionSources, bySession[r.Phrase])
+			}
+		}
+		addSources(allPhrases, phraseSessSet)
+		addSources(allUtterances, utteranceSessSet)
+		addSources(allControlCues, controlCueSessSet)
 	}
-	if len(allAcronyms) > maxTopTerms {
-		allAcronyms = allAcronyms[:maxTopTerms]
+	if len(opts.Inventory) > 0 {
+		rep.InventoryChecked = len(opts.Inventory)
+		rep.InventoryMatches = opts.Inventory.matches(allTerms, allAcronyms, allPhrases, allTargets)
 	}
-	if len(allPhrases) > maxTopTerms {
-		allPhrases = allPhrases[:maxTopTerms]
+	cc := rep.CandidateCounts
+	rep.TopRecurringTerms = candidates(cc, "top_recurring_terms", allTerms, maxTopTerms, opts.AllCandidates)
+	rep.TopRecurringAcronyms = candidates(cc, "top_recurring_acronyms", allAcronyms, maxTopTerms, opts.AllCandidates)
+	rep.TopRecurringPhrases = candidates(cc, "top_recurring_phrases", allPhrases, maxTopTerms, opts.AllCandidates)
+	rep.TopShortUtterances = candidates(cc, "top_short_utterances", allUtterances, maxTopTerms, opts.AllCandidates)
+	rep.RecurringSearchTargets = candidates(cc, "recurring_search_targets", allTargets, maxTopTerms, opts.AllCandidates)
+	rep.DetectedCorrections = candidates(cc, "detected_corrections", rankCorrections(rawCorrections), maxCorrectionsOut, opts.AllCandidates)
+	if collectControlCues {
+		rep.ControlLanguageCues = candidates(cc, "control_language_cues", allControlCues, maxControlCues, opts.AllCandidates)
 	}
-	if len(allUtterances) > maxTopTerms {
-		allUtterances = allUtterances[:maxTopTerms]
+	if collectSample {
+		rep.ShortUtteranceSample = allSampleUtterances[:min(len(allSampleUtterances), sampleLimit)]
 	}
-	if sampleLimit > 0 && len(allSampleUtterances) > sampleLimit {
-		allSampleUtterances = allSampleUtterances[:sampleLimit]
-	}
-	if len(allControlCues) > maxControlCues {
-		allControlCues = allControlCues[:maxControlCues]
-	}
-	if len(allTargets) > maxTopTerms {
-		allTargets = allTargets[:maxTopTerms]
-	}
-
-	rep.TopRecurringTerms = allTerms
-	rep.TopRecurringAcronyms = allAcronyms
-	rep.TopRecurringPhrases = allPhrases
-	rep.TopShortUtterances = allUtterances
-	rep.ShortUtteranceSample = allSampleUtterances
-	rep.ControlLanguageCues = allControlCues
-	rep.DetectedCorrections = rankCorrections(rawCorrections)
-	rep.RecurringSearchTargets = allTargets
 
 	for _, d := range sortedMapKeys(dailyBuckets) {
 		b := dailyBuckets[d]
@@ -1836,8 +1870,10 @@ func RunAudit(opts AuditOptions) AuditReport {
 			}
 		}
 	}
-	if opts.SaveCheckpoint {
-		lastTS := max(scanStartTS, maxSeenMtime)
+	if opts.SaveCheckpoint && rep.incompleteRead() {
+		rep.CheckpointWarning = "Checkpoint unchanged. No files matched or some data was skipped. Check source_coverage before retrying."
+	} else if opts.SaveCheckpoint {
+		lastTS := scanStartTS
 		srcCount := len(rep.Sources)
 		if srcCount == 0 {
 			srcCount = len(sourcesUsed)
@@ -1850,6 +1886,8 @@ func RunAudit(opts AuditOptions) AuditReport {
 		}
 		if cpath, err := SaveScanState(st, opts.Base); err == nil {
 			rep.CheckpointSavedTo = cpath
+		} else {
+			rep.CheckpointWarning = "Could not save the checkpoint."
 		}
 	}
 	return rep
@@ -1920,6 +1958,7 @@ func clusterAndRankTerms(
 	langs []string,
 	redact bool,
 	maxTerms int,
+	sessionSources map[int]string,
 ) []RecurringTermRecord {
 	tokens := sortedMapKeys(termSessSet)
 	n := len(tokens)
@@ -2241,7 +2280,17 @@ func clusterAndRankTerms(
 		primary := tokens[primaryIdx]
 
 		var variants []string
+		var spellings map[string]int
 		if len(members) > 1 {
+			// Keep the original variant preview for glossary filtering. A
+			// review needs counts even for members outside that preview.
+			if sessionSources != nil {
+				spellings = make(map[string]int, len(members))
+				for _, idx := range members {
+					name := tokens[idx]
+					spellings[name] = len(termSessSet[name])
+				}
+			}
 			rest := make([]int, 0, len(members)-1)
 			for _, idx := range members {
 				if idx != primaryIdx {
@@ -2317,12 +2366,14 @@ func clusterAndRankTerms(
 		}
 		out = append(out, rankedCluster{
 			rec: RecurringTermRecord{
-				Term:         primary,
-				Variants:     variants,
-				Sessions:     sessCnt,
-				PainSessions: painCnt,
-				FrictionSec:  round1(totalSec),
-				Examples:     examples,
+				SpellingSessions: spellings,
+				SourceSessions:   sessionCounts(sessionSources, uSess),
+				Term:             primary,
+				Variants:         variants,
+				Sessions:         sessCnt,
+				PainSessions:     painCnt,
+				FrictionSec:      round1(totalSec),
+				Examples:         examples,
 			},
 			tier:           tier,
 			explicitHunted: explicitHunted,
@@ -2495,6 +2546,9 @@ func FormatAuditMarkdown(rep AuditReport, redact bool) string {
 			rep.ClarificationSessions, rep.AgentConfusionSessions, hookPart)},
 	)
 	lines = append(lines, RenderTable([]string{"Metric", "Value"}, sumRows, []string{"l", "r"}, nil, false)...)
+	for _, note := range rep.CoverageNotes() {
+		lines = append(lines, "", "- "+mdCell(note))
+	}
 	lines = append(lines, "")
 
 	if rep.CoverageStats != nil {
