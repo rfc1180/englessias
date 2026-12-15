@@ -1,4 +1,4 @@
-**English** · [Русский](README.ru.md) · [Interactive demo](https://rfc1180.github.io/englessias/) · [Download](https://github.com/rfc1180/englessias/releases/latest)
+**English** · [Русский](README.ru.md) · [Русский словарь и проверка фраз](https://rfc1180.github.io/englessias/ru/slovar/) · [Demo](https://rfc1180.github.io/englessias/) · [Download](https://github.com/rfc1180/englessias/releases/latest)
 
 # englessias — an offline project glossary for Claude Code and Codex CLI
 
@@ -11,6 +11,8 @@ Add a term once. When a typed or dictated phrase matches, englessias can give th
 | `check the post hog events` | PostHog and [its docs](https://posthog.com/docs) |
 | `события в постхоге` | The same hint from an inflected Russian spelling |
 | `post hoc analysis` | No hint |
+
+**Russian voice dictation.** [Test your own text locally in the browser](https://rfc1180.github.io/englessias/ru/slovar/) or download [four vocabulary packs](https://rfc1180.github.io/englessias/ru/slovar/#words). They cover databases, infrastructure, web development and AI tools. Try `кэш в редисе` (Redis cache) and `салат с редисом` (radish salad).
 
 ## Try one term without sharing chat history
 

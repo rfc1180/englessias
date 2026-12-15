@@ -1,0 +1,11 @@
+term	aliases	meaning	context	ref
+JavaScript	джаваскрипт, джава скрипт, джей эс	Язык программирования для браузера и сервера		https://developer.mozilla.org/ru/docs/Web/JavaScript
+TypeScript	тайпскрипт, тайп скрипт, тайпскрипте	Язык на основе JavaScript с проверкой типов		https://www.typescriptlang.org/docs/
+React	реакт, риакт	Библиотека пользовательских интерфейсов		https://react.dev/learn
+GraphQL	графкуэль, граф кью эл, графкьюэл	Язык запросов к API		https://graphql.org/learn/
+Svelte	свелт, свельт	Фреймворк для создания интерфейсов		https://svelte.dev/docs/svelte/overview
+Webpack	вебпак, веб пак, вебпэк	Сборка модулей веб-приложения		https://webpack.js.org/concepts/
+Python	питон, пайтон	Язык программирования	not:змея,террариум,зоопарк,удав,рептилия,кормить,королевский	https://docs.python.org/3/
+Django	джанго	Веб-фреймворк для Python	not:фильм,тарантино,кино,освобождённый	https://docs.djangoproject.com/
+FastAPI	фастапи, фаст апи	Фреймворк для создания веб-API на Python		https://fastapi.tiangolo.com/ru/
+Playwright	плейрайт, плей врайт	Автоматические тесты в браузере		https://playwright.dev/docs/intro

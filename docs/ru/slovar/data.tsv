@@ -1,0 +1,11 @@
+term	aliases	meaning	context	ref
+PostgreSQL	постгрес, постгре, постгрескуэль, postgres	Реляционная база данных		https://www.postgresql.org/docs/current/
+Redis	редис, редиска	Хранилище данных в памяти	not:салат,овощ,грядка,пучок,огород,нарежь,посади,семена,купи,окрошка,огурец,огурцом,свежий,базар,рынок,рынке,дача,посев,купить,продажа,урожай	https://redis.io/docs/latest/
+SQLite	сиквелайт, эскьюлайт	Встраиваемая база данных в одном файле		https://www.sqlite.org/docs.html
+MySQL	май эскьюэль, май сиквел, майскьюэль	Сервер реляционных баз данных		https://dev.mysql.com/doc/
+ClickHouse	кликхаус, клик хаус	База данных для аналитических запросов		https://clickhouse.com/docs
+MongoDB	монгодб, монго диби, монга	База данных для документов		https://www.mongodb.com/docs/
+Apache Kafka	кафка, апач кафка, kafka	Платформа потоковой обработки событий	not:франц,писатель,роман,книга,рассказ,превращение,литература,автор,книжный,книжной	https://kafka.apache.org/documentation/
+RabbitMQ	рэббит эм кью, раббит, рэббит, раббитмкью	Брокер сообщений с очередями		https://www.rabbitmq.com/docs
+Elasticsearch	эластик, эластиксерч, эластик сёрч	Поисковый движок и анализ данных	not:ткань,резинка,бинт	https://www.elastic.co/docs/reference/elasticsearch
+PostHog	постхог, пост хог	Аналитика поведения пользователей		https://posthog.com/docs

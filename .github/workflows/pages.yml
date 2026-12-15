@@ -3,7 +3,7 @@ name: Publish site
 on:
   push:
     branches: [main]
-    paths: ['docs/**']
+    paths: ['docs/**', 'cmd/ruglossary/**', 'internal/**', 'go.mod', '.github/workflows/pages.yml', '.github/build-glossary.sh']
   workflow_dispatch:
 
 permissions:
@@ -32,6 +32,13 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.x'
+          cache: false
+      - name: Test and build the Russian glossary
+        run: bash .github/build-glossary.sh
+
       - name: Prepare proof of ownership for this site only
         shell: bash
         env:
@@ -40,7 +47,7 @@ jobs:
           [[ -n "$KEY" ]] || exit 0
           [[ "$KEY" =~ ^[a-f0-9]{32}$ ]]
           printf %s "$KEY" > "docs/$KEY.txt"
-          for path in '' ru/; do
+          for path in '' ru/ ru/slovar/; do
             if [[ "$GITHUB_EVENT_NAME" == push ]] &&
                curl -fsS --max-time 15 "$SITE$path" | cmp -s - "docs/${path}index.html"; then
               continue

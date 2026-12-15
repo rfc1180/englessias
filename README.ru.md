@@ -1,4 +1,4 @@
-[English](README.md) · **Русский** · [Проба в браузере](https://rfc1180.github.io/englessias/ru/) · [Установка](https://github.com/rfc1180/englessias/releases/latest)
+[English](README.md) · **Русский** · [Проверить свою фразу](https://rfc1180.github.io/englessias/ru/slovar/) · [Установка](https://github.com/rfc1180/englessias/releases/latest)
 
 # englessias — словарь проектов для Claude Code и Codex CLI
 
@@ -11,6 +11,20 @@
 | `проверь пост хог` | PostHog и [документация](https://posthog.com/docs) |
 | `события в постхоге` | То же название и ссылка |
 | `post hoc analysis` | Подсказки нет |
+
+## Русский словарь программиста для диктовки
+
+[Введите свою фразу в браузере](https://rfc1180.github.io/englessias/ru/slovar/). Проверка выполняется на устройстве. «Кэш в редисе» даёт ссылку на Redis, «салат с редисом» проходит без подсказки. Если забыли сменить раскладку, попробуйте `вщслук`.
+
+Отдельные наборы для englessias можно скачать по темам — [данные](https://rfc1180.github.io/englessias/ru/slovar/data.tsv), [инфраструктура](https://rfc1180.github.io/englessias/ru/slovar/infra.tsv), [веб-разработка](https://rfc1180.github.io/englessias/ru/slovar/web.tsv) и [ИИ](https://rfc1180.github.io/englessias/ru/slovar/agents.tsv). В каждом по 10 терминов с русскими вариантами написания и ссылками.
+
+| Для чего | Что скачать |
+| --- | --- |
+| Диктовка | [Список из 40 названий](https://rfc1180.github.io/englessias/ru/slovar/vocab.txt) для приложений с личным словарём |
+| Инструкции или чат с ИИ | [Справочник в Markdown](https://rfc1180.github.io/englessias/ru/slovar/glossary.md) с примерами и исключениями |
+| Подсказки englessias | [Общий словарь](https://rfc1180.github.io/englessias/ru/slovar/ru-it.tsv) и [контрольные фразы](https://rfc1180.github.io/englessias/ru/slovar/checks.txt) |
+
+Сохраните два последних файла в одну папку и запустите там `englessias verify checks.txt --lexicon ru-it.tsv` в версии 0.5.0 или новее. Личный словарь останется без изменений. Для постоянного подключения используйте `englessias import ru-it.tsv` в отдельном профиле или после резервного копирования. Импорт может заменить объяснения и ссылки у существующих записей.
 
 ## Попробуйте без доступа к чатам
 

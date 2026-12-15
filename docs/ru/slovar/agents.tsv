@@ -1,0 +1,11 @@
+term	aliases	meaning	context	ref
+Claude Code	claudecode, claude-code	Агент для работы с кодом в терминале		https://code.claude.com/docs/en/overview
+Codex CLI	кодекс си эл ай, кодекс кли	Консольный агент для работы с кодом		https://developers.openai.com/codex/cli/
+ChatGPT	чат джи пи ти	Чат с моделями OpenAI		https://help.openai.com/en/collections/3742473-chatgpt
+GitHub Copilot	гитхаб копайлот, гитхаб копилот	Помощник для написания и проверки кода		https://docs.github.com/en/copilot
+Gemini CLI	джемини си эл ай, джемини кли, гемини кли	Агент Gemini для работы в терминале		https://github.com/google-gemini/gemini-cli
+Ollama	оллама, олама	Локальный запуск языковых моделей		https://docs.ollama.com/
+PyTorch	пайторч, пай торч	Библиотека для работы с нейронными сетями		https://pytorch.org/
+MCP	эмсипи	Протокол подключения инструментов и данных к ИИ		https://modelcontextprotocol.io/docs/getting-started/intro
+LangChain	лангчейн, лэнг чейн, ланг чейн	Библиотека для приложений и агентов с языковыми моделями		https://docs.langchain.com/
+Hugging Face	хаггинг фейс, хагингфейс, хаггингфейс	Каталог моделей и наборов данных		https://huggingface.co/docs

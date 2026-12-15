@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Словарь программиста для русской диктовки и ИИ-агентов — englessias</title>
+<meta name="description" content="Как писать «постгрес», «гитхаб» и «клик хаус» по-английски? Проверьте свою фразу и скачайте словарь для голосового ввода, Claude Code и Codex CLI.">
+<link rel="canonical" href="https://rfc1180.github.io/englessias/ru/slovar/">
+<link rel="icon" href="../../logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../site.css">
+<link rel="stylesheet" href="slovar.css">
+<link rel="alternate" type="text/markdown" href="glossary.md" title="Словарь в Markdown">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="ru_RU">
+<meta property="og:url" content="https://rfc1180.github.io/englessias/ru/slovar/">
+<meta property="og:title" content="Словарь программиста для русской диктовки">
+<meta property="og:description" content="Проверьте свою фразу и скачайте {{.Count}} терминов с русскими вариантами написания и ссылками на документацию.">
+<meta property="og:image" content="https://rfc1180.github.io/englessias/ru/slovar/preview.png">
+<meta property="og:image:alt" content="Русская фраза про кэш в редисе даёт ссылку на документацию Redis">
+<meta name="twitter:card" content="summary_large_image">
+<script defer src="slovar.js"></script>
+</head>
+<body>
+<header class="wrap">
+<a class="brand" href="../"><img width="38" height="38" alt="" src="../../logo.svg">englessias</a>
+<nav><a href="#words">Термины</a><a href="#download">Скачать</a><a href="https://github.com/rfc1180/englessias">GitHub ↗</a></nav>
+</header>
+<main>
+<section class="wrap hero">
+<div class="intro">
+<p class="label"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>Словарь программиста</p>
+<h1>Диктуйте<br><em>по-русски.</em></h1>
+<p class="lead">Вставьте текст после диктовки. По фразе «в постгресе» словарь найдёт PostgreSQL и покажет ссылку для агента.</p>
+<div class="actions"><a class="primary" download href="ru-it.tsv">Скачать словарь ↓</a><a href="#words">Все термины</a></div>
+<p class="small">{{.Count}} терминов <span>/</span> {{len .Groups}} набора <span>/</span> MIT</p>
+</div>
+<div class="lookup">
+<label for="phrase" class="hint">Проверьте свою фразу</label>
+<form id="lookup" autocomplete="off">
+<textarea id="phrase" rows="1" maxlength="280" placeholder="Напишите фразу" spellcheck="false" autocorrect="off" required disabled>проверь кэш в редисе</textarea>
+<button disabled type="submit" aria-label="Проверить фразу">→</button>
+</form>
+<div class="choices" aria-label="Готовые примеры">
+<button type="button" disabled>в постгресе</button><button type="button" disabled>салат с редисом</button><button type="button" disabled>вщслук</button>
+</div>
+<p class="hint" id="caption">Пример подсказки</p>
+<div class="answer" id="output" aria-live="polite"><strong>Redis</strong> — Хранилище данных в памяти<br><a href="https://redis.io/docs/latest/">Документация Redis ↗</a></div>
+<p class="privacy">Проверка идёт в браузере. Текст остаётся на устройстве.</p>
+<noscript>Для проверки включите JavaScript. Словари ниже доступны без него.</noscript>
+</div>
+</section>
+<section class="band" id="download"><div class="wrap columns">
+<div><h2>Как использовать</h2><p>Все форматы можно открыть в текстовом редакторе. Для пробы не нужны микрофон и история чатов.</p></div>
+<div class="formats">
+<div><a download href="ru-it.tsv">Словарь englessias <span>TSV ↓</span></a><p>Русские варианты, значения, ссылки и исключения. Подходит для Claude Code и Codex CLI с подключённым englessias.</p></div>
+<div><a download href="vocab.txt">Список для диктовки <span>TXT ↓</span></a><p>По одному правильному названию на строку. Добавьте нужные слова в приложение голосового ввода, если оно поддерживает личный словарь.</p></div>
+<div><a download href="glossary.md">Справочник для ИИ <span>MD ↓</span></a><p>Приложите файл к запросу или перенесите нужные строки в инструкции проекта. Агент увидит весь добавленный текст.</p></div>
+</div>
+</div></section>
+<section class="wrap library" id="words" itemscope itemtype="https://schema.org/DefinedTermSet">
+<meta itemprop="name" content="Русский словарь программиста для диктовки">
+<meta itemprop="inLanguage" content="ru">
+<div class="directory"><h2>Как это пишется?</h2>
+<label hidden id="searchbox"><span>Поиск по словарю</span><input type="search" id="filter" placeholder="Название или произношение" spellcheck="false" autocomplete="off"></label>
+</div>
+<p class="detail">Нажмите на название, чтобы открыть документацию. Каждый набор можно скачать отдельно.</p>
+<div class="jump">{{range .Groups}}<a href="#{{.ID}}">{{.Title}}</a>{{end}}</div>
+<p id="empty" hidden role="status">Совпадений нет. Попробуйте часть названия или <a href="#own">добавьте своё слово</a>.</p>
+{{range .Groups}}
+<section id="{{.ID}}" class="pack">
+<div class="packhead"><h3>{{.Title}}</h3><a download href="{{.ID}}.tsv" aria-label="Скачать набор «{{.Title}}»">TSV ↓</a></div>
+<dl>{{range .Entries}}
+<div class="entry" id="{{slug .Term}}" itemprop="hasDefinedTerm" itemscope itemtype="https://schema.org/DefinedTerm">
+<dt><a itemprop="url" href="{{.Ref}}" lang="en"><span itemprop="name">{{.Term}}</span></a></dt>
+<dd class="aliases">{{range $i, $word := .Aliases}}{{if $i}}, {{end}}<span itemprop="alternateName">{{$word}}</span>{{end}}</dd>
+<dd class="definition" itemprop="description">{{.Meaning}}</dd></div>{{end}}
+</dl>
+</section>{{end}}
+</section>
+<section class="band" id="own"><div class="wrap columns faq">
+<div><h2>Свои слова</h2><p><a href="../#setup">Установка englessias</a> · <a href="https://github.com/rfc1180/englessias/blob/main/README.ru.md">Русское руководство</a></p></div>
+<div>
+<details open><summary>Как проверить словарь без импорта?</summary>
+<p>Скачайте <a download href="ru-it.tsv">словарь</a> и <a download href="checks.txt">набор фраз</a> в одну папку. Откройте её в терминале и запустите команду в englessias 0.5.0 или новее.</p>
+<pre><code>englessias verify checks.txt --lexicon ru-it.tsv</code></pre>
+<p>Для импорта используйте отдельный профиль или сделайте резервную копию. При совпадении названий импорт может изменить ваши определения и ссылки.</p>
+<pre><code>englessias import ru-it.tsv</code></pre></details>
+<details><summary>Как добавить своё название проекта?</summary>
+<p>Здесь «север» означает Northwind только рядом со словом «сборка». В своём проекте замените имя и укажите существующий файл.</p>
+<pre><code>englessias remember Northwind --aliases север --when сборка --ref README.md "Сервис заказов"</code></pre>
+<p>Проверьте результат на фразах «сборка север» и «ветер с севера». Добавляйте только сведения, которые можно передавать модели.</p></details>
+<details><summary>Почему словарь молчит про салат с редисом?</summary>
+<p>Слово «салат» исключает подсказку Redis. Так же можно отличить Apache Kafka от писателя Франца Кафки. Правила не охватывают все случаи, поэтому проверяйте и похожие фразы, где подсказка лишняя.</p></details>
+<details><summary>Можно ли диктовать прямо здесь?</summary>
+<p>Наберите текст или воспользуйтесь диктовкой на клавиатуре. Сайт проверяет уже распознанную фразу и показывает до трёх подсказок. «вщслук» — это Docker, набранный в русской раскладке.</p></details>
+</div>
+</div></section>
+</main>
+<footer class="wrap"><a href="../">← englessias</a><a href="https://github.com/rfc1180/englessias/tree/main/docs/ru/slovar">Исходники</a><a href="go-license.txt">Go</a><a href="https://github.com/rfc1180/englessias/blob/main/LICENSE">MIT</a></footer>
+</body>
+</html>

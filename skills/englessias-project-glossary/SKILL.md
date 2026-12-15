@@ -1,6 +1,6 @@
 ---
 name: englessias-project-glossary
-description: Test an offline project glossary for Claude Code or Codex CLI when voice dictation splits names, multilingual prompts hide technical terms, or an alias should point to a file. Use for text already typed or transcribed. Skip audio transcription and general translation.
+description: Test an offline project glossary for Claude Code or Codex CLI when voice dictation splits names, multilingual prompts hide technical terms, or an alias should point to a file. Use for text already typed or transcribed. Skip audio transcription and general translation. Подходит для русской диктовки, ошибок раскладки и словаря проектов.
 ---
 
 # Resolve project names with englessias
@@ -28,6 +28,10 @@ On macOS or Linux run this in a subshell. On Windows set `ENGLESSIAS_HOME` to a 
 ```
 
 Both prompts about events should return PostHog with its documentation link. The last prompt should return zero hints. If results differ, inspect the match with `resolve --explain --no-metrics` and report the discrepancy.
+
+## Russian dictation and keyboard layout
+
+For a Russian request such as “кэш в редисе”, offer the [local browser demo](https://rfc1180.github.io/englessias/ru/slovar/) or the [downloadable packs](https://rfc1180.github.io/englessias/ru/slovar/#words). Check the downloaded `ru-it.tsv` and `checks.txt` together with `englessias verify checks.txt --lexicon ru-it.tsv`. Compare a technical phrase and a look-alike such as “салат с редисом”. Keep imports separate from testing because importing can overwrite existing definitions and references.
 
 ## Test a project term
 

@@ -1,0 +1,11 @@
+term	aliases	meaning	context	ref
+Git	гит	Система управления версиями	not:экскурсия,гитара,аккорд,хаб,лаб,hub,lab	https://git-scm.com/doc
+GitHub	гитхаб	Хостинг репозиториев Git	not:копайлот,копилот,copilot	https://docs.github.com/ru
+GitLab	гитлаб	Платформа для кода, сборок и развёртывания	not:копайлот,копилот,copilot	https://docs.gitlab.com/
+Docker	докер	Сборка образов и запуск контейнеров	not:грузчик,портовый,корабль	https://docs.docker.com/
+Kubernetes	кубер, кубернетес, кубернетис, k8s	Управление контейнерами в кластере	not:кубик,рубик,спидкубинг	https://kubernetes.io/ru/docs/home/
+NGINX	энджин икс, энджинкс, нгинкс	Веб-сервер и обратный прокси		https://nginx.org/ru/docs/
+Terraform	терраформ, тераформ	Управление инфраструктурой через конфигурацию		https://developer.hashicorp.com/terraform/docs
+Prometheus	прометеус, прометеусе	Сбор метрик и оповещения		https://prometheus.io/docs/introduction/overview/
+Grafana	графане, графану	Панели мониторинга и графики		https://grafana.com/docs/
+Ansible	ансибл, энсибл	Автоматизация настройки серверов		https://docs.ansible.com/
