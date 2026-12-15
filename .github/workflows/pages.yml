@@ -1,0 +1,72 @@
+name: Publish site
+
+on:
+  push:
+    branches: [main]
+    paths: ['docs/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  pages:
+    if: github.repository == 'rfc1180/englessias' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      SITE: https://rfc1180.github.io/englessias/
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Prepare proof of ownership for this site only
+        shell: bash
+        env:
+          KEY: ${{ secrets.INDEXNOW_KEY }}
+        run: |
+          [[ -n "$KEY" ]] || exit 0
+          [[ "$KEY" =~ ^[a-f0-9]{32}$ ]]
+          printf %s "$KEY" > "docs/$KEY.txt"
+          for path in '' ru/; do
+            if [[ "$GITHUB_EVENT_NAME" == push ]] &&
+               curl -fsS --max-time 15 "$SITE$path" | cmp -s - "docs/${path}index.html"; then
+              continue
+            fi
+            echo "$SITE$path" >> "$RUNNER_TEMP/urls.txt"
+          done
+
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: docs
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+      - name: Notify IndexNow about changed pages
+        env:
+          KEY: ${{ secrets.INDEXNOW_KEY }}
+        shell: bash
+        run: |
+          [[ -s "$RUNNER_TEMP/urls.txt" ]] || exit 0
+          proof="$SITE$KEY.txt"
+          curl -fsS --max-time 12 --retry 4 --retry-all-errors --retry-max-time 55 "$proof" | cmp -s - "docs/$KEY.txt"
+          status=$(jq -Rn \
+            '{host:"rfc1180.github.io", key:env.KEY, keyLocation:(env.SITE + env.KEY + ".txt"), urlList:[inputs]}' \
+            < "$RUNNER_TEMP/urls.txt" | curl -sS --max-time 25 \
+            -H 'Content-Type: application/json' --data-binary @- \
+            -o /dev/null -w '%{http_code}' https://api.indexnow.org/indexnow)
+          echo "IndexNow HTTP $status"
+          cat "$RUNNER_TEMP/urls.txt"
+          [[ "$status" == 200 || "$status" == 202 ]]
