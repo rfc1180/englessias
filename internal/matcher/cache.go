@@ -12,7 +12,7 @@ import (
 
 const (
 	matcherCacheMagic   = "ENGM"
-	matcherCacheVersion = 2
+	matcherCacheVersion = 5
 )
 
 // LoadOrBuild loads a pre-indexed Matcher from cachePath when lexPath's
@@ -171,6 +171,7 @@ func saveCachedMatcher(cachePath string, m *Matcher, lexSize, lexMtimeNano int64
 		w.strSlice(e.When)
 		w.strSlice(e.NotWhen)
 		w.str(e.Ref)
+		w.str(e.Kind)
 		w.str(e.Lang)
 		w.str(e.Notes)
 		w.str(e.Source)
@@ -280,6 +281,7 @@ func loadCachedMatcher(cachePath string, lexSize, lexMtimeNano int64, languages 
 			When:    r.strSlice(),
 			NotWhen: r.strSlice(),
 			Ref:     r.str(),
+			Kind:    r.str(),
 			Lang:    r.str(),
 			Notes:   r.str(),
 			Source:  r.str(),

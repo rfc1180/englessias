@@ -212,6 +212,32 @@ func FormatAuditHTML(rep AuditReport, redact bool) string {
 		hookCls,
 		html.EscapeString(FormatIntCommas(rep.HookAssistedSessions)),
 	)
+	if len(rep.TopRecurringAcronyms) > 0 {
+		rightHTML += fmt.Sprintf(`<div class="srow"><span class="sk">Recurring acronyms</span><span class="sv">%s</span></div>`,
+			html.EscapeString(FormatIntCommas(len(rep.TopRecurringAcronyms))))
+	}
+	if len(rep.TopRecurringPhrases) > 0 {
+		rightHTML += fmt.Sprintf(`<div class="srow"><span class="sk">Recurring phrases</span><span class="sv">%s</span></div>`,
+			html.EscapeString(FormatIntCommas(len(rep.TopRecurringPhrases))))
+	}
+	if len(rep.TopShortUtterances) > 0 {
+		rightHTML += fmt.Sprintf(`<div class="srow"><span class="sk">Short utterances</span><span class="sv">%s</span></div>`,
+			html.EscapeString(FormatIntCommas(len(rep.TopShortUtterances))))
+	}
+	if len(rep.DetectedCorrections) > 0 {
+		rightHTML += fmt.Sprintf(`<div class="srow"><span class="sk">Detected corrections</span><span class="sv">%s</span></div>`,
+			html.EscapeString(FormatIntCommas(len(rep.DetectedCorrections))))
+	}
+	if len(rep.RecurringSearchTargets) > 0 {
+		rightHTML += fmt.Sprintf(`<div class="srow"><span class="sk">Recurring search targets</span><span class="sv">%s</span></div>`,
+			html.EscapeString(FormatIntCommas(len(rep.RecurringSearchTargets))))
+	}
+	if rep.CoverageStats != nil {
+		cs := rep.CoverageStats
+		rightHTML += fmt.Sprintf(`<div class="srow"><span class="sk">Lexicon terms covered</span><span class="sv">%s / %s</span></div>`,
+			html.EscapeString(FormatIntCommas(cs.TermsCovered)),
+			html.EscapeString(FormatIntCommas(cs.TermsCovered+cs.TermsUncovered)))
+	}
 
 	return renderEditorialCard(
 		"englessias · Audit",

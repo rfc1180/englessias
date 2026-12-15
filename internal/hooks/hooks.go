@@ -3,6 +3,7 @@
 package hooks
 
 import (
+	"bytes"
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
@@ -38,6 +39,7 @@ type ResolveResult struct {
 	ApproxHintTokens  int                  `json:"approx_hint_tokens"`
 	MatchTypes        []string             `json:"match_types"`
 	MatchedTerms      []string             `json:"matched_terms"`
+	Matches           []string             `json:"matches,omitempty"`
 	AdditionalContext string               `json:"additional_context"`
 	MemoryAction      string               `json:"memory_action,omitempty"`
 	Trace             []matcher.MatchTrace `json:"trace,omitempty"`
@@ -68,11 +70,78 @@ func emptyResult(stage string, t0 time.Time) ResolveResult {
 
 // ResolvePrompt runs Stage-1 offline resolution with session dedup and optional telemetry.
 func ResolvePrompt(prompt, sessionID string, invocationNum int, base string, recordMetrics bool) ResolveResult {
-	return ResolvePromptExplain(prompt, sessionID, invocationNum, base, recordMetrics, false)
+	return resolvePrompt(prompt, sessionID, invocationNum, base, recordMetrics, false, "resolve")
 }
 
 // ResolvePromptExplain runs Stage-1 offline resolution and optionally attaches matcher trace details.
 func ResolvePromptExplain(prompt, sessionID string, invocationNum int, base string, recordMetrics, explain bool) ResolveResult {
+	return resolvePrompt(prompt, sessionID, invocationNum, base, recordMetrics, explain, "resolve")
+}
+
+// ResolvePromptStateless runs 100% offline, read-only Stage-1 resolution against an already-built Matcher
+// without touching metrics.jsonl, receipts, matcher.cache, or inline memory state.
+func ResolvePromptStateless(prompt string, m *matcher.Matcher, maxHints, maxChars int) ResolveResult {
+	t0 := time.Now()
+	if strings.TrimSpace(prompt) == "" {
+		return emptyResult("noop", t0)
+	}
+	if privacy.IsOptOut(prompt) {
+		return emptyResult("opt_out", t0)
+	}
+	if maxHints < 1 {
+		maxHints = 3
+	}
+	if maxChars < 80 {
+		maxChars = 650
+	}
+	rawHits := m.MatchPrompt(prompt, maxHints)
+	candidates := make([]matcher.MatchHit, min(len(rawHits), maxHints))
+	copy(candidates, rawHits[:len(candidates)])
+	for i := range candidates {
+		if ref := candidates[i].Entry.Ref; ref != "" && !isUsableRef(ref) {
+			candidates[i].Entry.Ref = ""
+		}
+	}
+	hintText, emitted := matcher.FormatHintsWithEmitted(candidates, maxChars)
+	stage := "noop"
+	if len(emitted) > 0 {
+		stage = "stage1_hit"
+	}
+	mtSet, terms, matches, softCount := make(map[string]bool, len(emitted)), make([]string, 0, len(emitted)), make([]string, 0, len(emitted)), 0
+	for _, h := range emitted {
+		mtSet[h.MatchType], terms = true, append(terms, h.Entry.Term)
+		matches = append(matches, sanitizeMatchToken(h.MatchedToken)+"->"+h.Entry.Term+"("+h.MatchType+")")
+		if h.Soft {
+			softCount++
+		}
+	}
+	matchTypes := make([]string, 0, len(mtSet))
+	for mt := range mtSet {
+		matchTypes = append(matchTypes, mt)
+	}
+	slices.Sort(matchTypes)
+	return ResolveResult{
+		Stage: stage, LatencyMS: elapsedMS(t0), HintsCount: len(emitted), SoftHits: softCount,
+		ApproxHintTokens: EstimateTokens(hintText), MatchTypes: matchTypes, MatchedTerms: terms,
+		Matches: matches, AdditionalContext: hintText,
+	}
+}
+
+func sanitizeMatchToken(raw string) string {
+	tok := strings.Join(strings.Fields(raw), " ")
+	if tok == "" {
+		return "?"
+	}
+	if privacy.ContainsSensitiveData(tok) {
+		return "<redacted>"
+	}
+	if r := []rune(tok); len(r) > 32 {
+		return string(r[:32])
+	}
+	return tok
+}
+
+func resolvePrompt(prompt, sessionID string, invocationNum int, base string, recordMetrics, explain bool, agent string) ResolveResult {
 	t0 := time.Now()
 	if invocationNum > 0 {
 		return emptyResult("fast_inv", t0)
@@ -80,10 +149,10 @@ func ResolvePromptExplain(prompt, sessionID string, invocationNum int, base stri
 	root := config.ResolveBase(base)
 	cfg, _ := config.Load(root, false)
 	if strings.TrimSpace(prompt) == "" {
-		return finish(emptyResult("noop", t0), root, recordMetrics)
+		return finish(emptyResult("noop", t0), agent, root, recordMetrics)
 	}
 	if privacy.IsOptOut(prompt) {
-		return finish(emptyResult("opt_out", t0), root, recordMetrics)
+		return finish(emptyResult("opt_out", t0), agent, root, recordMetrics)
 	}
 
 	var memAction, justRememberedKey string
@@ -152,9 +221,10 @@ func ResolvePromptExplain(prompt, sessionID string, invocationNum int, base stri
 		stage = "dedup_skip"
 	}
 
-	mtSet, terms, softCount := make(map[string]bool, len(emitted)), make([]string, 0, len(emitted)), 0
+	mtSet, terms, matches, softCount := make(map[string]bool, len(emitted)), make([]string, 0, len(emitted)), make([]string, 0, len(emitted)), 0
 	for _, h := range emitted {
 		mtSet[h.MatchType], terms = true, append(terms, h.Entry.Term)
+		matches = append(matches, sanitizeMatchToken(h.MatchedToken)+"->"+h.Entry.Term+"("+h.MatchType+")")
 		if h.Soft {
 			softCount++
 		}
@@ -168,8 +238,8 @@ func ResolvePromptExplain(prompt, sessionID string, invocationNum int, base stri
 	return finish(ResolveResult{
 		Stage: stage, LatencyMS: elapsedMS(t0), HintsCount: len(emitted), SoftHits: softCount,
 		ApproxHintTokens: EstimateTokens(hintText), MatchTypes: matchTypes, MatchedTerms: terms,
-		AdditionalContext: hintText, MemoryAction: memAction, Trace: traces,
-	}, root, recordMetrics)
+		Matches: matches, AdditionalContext: hintText, MemoryAction: memAction, Trace: traces,
+	}, agent, root, recordMetrics)
 }
 
 func isUsableRef(ref string) bool {
@@ -261,15 +331,17 @@ func MaybeRotateMetrics(mpath string) {
 type metricsRow struct {
 	TS         string   `json:"ts"`
 	Stage      string   `json:"stage"`
+	Agent      string   `json:"agent,omitempty"`
 	MS         float64  `json:"ms"`
 	HintsN     int      `json:"hints_n"`
 	SoftHits   int      `json:"soft_hits"`
 	HintTokens int      `json:"hint_tokens"`
 	MatchTypes []string `json:"match_types"`
 	Terms      []string `json:"terms"`
+	Matches    []string `json:"matches,omitempty"`
 }
 
-func finish(res ResolveResult, root string, recordMetrics bool) ResolveResult {
+func finish(res ResolveResult, agent, root string, recordMetrics bool) ResolveResult {
 	if !recordMetrics {
 		return res
 	}
@@ -278,12 +350,15 @@ func finish(res ResolveResult, root string, recordMetrics bool) ResolveResult {
 	}
 	mpath := filepath.Join(root, "metrics.jsonl")
 	MaybeRotateMetrics(mpath)
-	if data, err := json.Marshal(metricsRow{
-		TS: time.Now().UTC().Format("2006-01-02T15:04:05Z"), Stage: res.Stage, MS: res.LatencyMS,
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(metricsRow{
+		TS: time.Now().UTC().Format("2006-01-02T15:04:05Z"), Stage: res.Stage, Agent: agent, MS: res.LatencyMS,
 		HintsN: res.HintsCount, SoftHits: res.SoftHits, HintTokens: res.ApproxHintTokens,
-		MatchTypes: res.MatchTypes, Terms: res.MatchedTerms,
+		MatchTypes: res.MatchTypes, Terms: res.MatchedTerms, Matches: res.Matches,
 	}); err == nil {
-		_ = config.AppendFile(mpath, append(data, '\n'), 0o600)
+		_ = config.AppendFile(mpath, buf.Bytes(), 0o600)
 	}
 	return res
 }
@@ -541,6 +616,64 @@ func FormatHookResponse(fmtMode, additionalContext, hookEventName string) map[st
 	}
 }
 
+func detectHookAgent(resolvedMode string, payload map[string]any) string {
+	if resolvedMode == "antigravity" || isAntigravityPayload(payload) {
+		return "antigravity"
+	}
+	ev := strings.ToLower(ExtractHookEventName(payload))
+	if ev == "preinvocation" {
+		return "antigravity"
+	}
+	if ev == "beforeagent" {
+		return "gemini"
+	}
+	for _, box := range collectContainers(payload) {
+		for _, k := range []string{"agent", "client", "app", "source"} {
+			v := strings.ToLower(trimStrVal(box[k]))
+			switch {
+			case strings.Contains(v, "antigravity"):
+				return "antigravity"
+			case strings.Contains(v, "claude"):
+				return "claude"
+			case strings.Contains(v, "codex"):
+				return "codex"
+			case strings.Contains(v, "gemini"):
+				return "gemini"
+			}
+		}
+		for _, k := range []string{"transcript_path", "transcriptPath", "session_file", "sessionFile"} {
+			p := strings.ToLower(filepath.ToSlash(trimStrVal(box[k])))
+			switch {
+			case strings.Contains(p, "antigravity"):
+				return "antigravity"
+			case strings.Contains(p, "/.claude/") || strings.Contains(p, "claude"):
+				return "claude"
+			case strings.Contains(p, "/.codex/") || strings.Contains(p, "codex"):
+				return "codex"
+			case strings.Contains(p, "/.gemini/tmp"):
+				return "gemini"
+			}
+		}
+		if box["permission_mode"] != nil || box["permissionMode"] != nil || box["claude_session_id"] != nil {
+			return "claude"
+		}
+		if box["thread_id"] != nil || box["threadId"] != nil {
+			return "codex"
+		}
+	}
+	if resolvedMode == "wrapped" {
+		switch {
+		case os.Getenv("CLAUDECODE") != "" || os.Getenv("CLAUDE_PROJECT_DIR") != "":
+			return "claude"
+		case os.Getenv("CODEX_THREAD_ID") != "" || os.Getenv("CODEX_SANDBOX") != "" || os.Getenv("CODEX_CI") != "":
+			return "codex"
+		case os.Getenv("GEMINI_CLI") != "":
+			return "gemini"
+		}
+	}
+	return cmp.Or(resolvedMode, "standard")
+}
+
 // RunHookStdio executes as a fail-open pre-prompt hook reading JSON from r and writing JSON to w.
 func RunHookStdio(fmtMode string, r io.Reader, w io.Writer, base string) int {
 	var payload map[string]any
@@ -564,7 +697,7 @@ func RunHookStdio(fmtMode string, r io.Reader, w io.Writer, base string) int {
 		}
 	}
 	prompt, sessionID, invNum := ExtractHookFields(payload)
-	res := ResolvePrompt(prompt, sessionID, invNum, base, true)
+	res := resolvePrompt(prompt, sessionID, invNum, base, true, false, detectHookAgent(mode, payload))
 	enc, err := json.Marshal(FormatHookResponse(mode, res.AdditionalContext, ExtractHookEventName(payload)))
 	if err != nil {
 		enc = []byte("{}")

@@ -4,8 +4,10 @@ package matcher
 
 import (
 	"cmp"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -86,8 +88,12 @@ type Matcher struct {
 }
 
 var (
-	sepToSpace     = strings.NewReplacer("-", " ", "_", " ")
-	fileExtensions = linguistics.WordSet("py js ts tsx jsx md json jsonl yaml yml toml ini cfg conf go rs sh bash zsh rb php java kt swift c cpp h hpp css scss html xml sql sqlite db tsv csv txt log env lock plist png jpg jpeg svg pdf")
+	sepToSpace       = strings.NewReplacer("-", " ", "_", " ")
+	fileExtensions   = linguistics.WordSet("py js ts tsx jsx md json jsonl yaml yml toml ini cfg conf go rs sh bash zsh rb php java kt swift c cpp h hpp css scss html xml sql sqlite db tsv csv txt log env lock plist png jpg jpeg svg pdf")
+	ruShortFuncWords = linguistics.WordSet("в во на по за от до из со ко об не ни но да то же ли бы")
+	getEmbeddedURLRe = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)(?:https?|file)://[^\s"'` + "`" + `()\[\]{}<>,;]+|/(?:Users|home)/[^\s"'` + "`" + `()\[\]{}<>,;]+|[A-Za-z]:\\+[^\s"'` + "`" + `()\[\]{}<>,;]+`)
+	})
 	spokenLetterRU = map[string]byte{
 		"эй": 'a', "би": 'b', "си": 'c', "ди": 'd', "эф": 'f', "джи": 'g', "эйч": 'h', "ай": 'i', "джей": 'j',
 		"кей": 'k', "эл": 'l', "эль": 'l', "эм": 'm', "эн": 'n', "оу": 'o', "пи": 'p', "кью": 'q', "ар": 'r',
@@ -213,7 +219,7 @@ func New(entries []lexicon.TermEntry, languages []string) *Matcher {
 		if len(owners) > 1 {
 			m.ambiguousForms[form] = true
 		}
-		if utf8.RuneCountInString(form) <= 3 || len(owners) > 1 {
+		if utf8.RuneCountInString(form) <= 4 || len(owners) > 1 {
 			for ekey := range owners {
 				m.entryHasAmbiguous[ekey] = true
 			}
@@ -538,8 +544,13 @@ func withinExtraChars(a, b map[rune]bool, maxD int) bool {
 }
 
 func (c *matchCtx) tryTypo(tok string, tokRL int, tokSkel string, tokLat, tokCyr bool) bool {
-	if linguistics.IsCommonVerbOrWord(tok, c.m.languages) {
+	if tokRL < 5 || linguistics.IsCommonVerbOrWord(tok, c.m.languages) {
 		return false
+	}
+	for _, st := range linguistics.StemVariants(tok, c.m.languages) {
+		if linguistics.IsCommonVerbOrWord(st, c.m.languages) {
+			return false
+		}
 	}
 	maxD := 1
 	if tokRL >= 8 {
@@ -554,14 +565,14 @@ func (c *matchCtx) tryTypo(tok string, tokRL int, tokSkel string, tokLat, tokCyr
 	var byTerm map[string]typoCand
 	bestConf := 0.0
 	for _, sf := range c.m.allSingleForms {
-		if sf.runeLen < 4 {
+		if sf.runeLen < 5 {
 			continue
 		}
 		conf := 0.0
 		cross := linguistics.IsCrossScript(tokLat, tokCyr, sf.hasLat, sf.hasCyr)
 		if !cross && tokRL-sf.runeLen <= maxD && sf.runeLen-tokRL <= maxD &&
 			!(tokRL <= 5 && tokFirst != sf.firstR) && withinExtraChars(tokChars, sf.charSet, maxD) {
-			if d := linguistics.DamerauLevenshtein(tok, sf.form, maxD); d <= maxD {
+			if d := linguistics.DamerauLevenshtein(tok, sf.form, maxD); d <= maxD && !(d >= 2 && tokFirst != sf.firstR) {
 				conf = 0.78
 				if d == 1 {
 					conf = 0.86
@@ -705,7 +716,8 @@ func (m *Matcher) matchPrompt(text string, maxHits int, explain bool) ([]MatchHi
 	if runes := []rune(cleaned); len(runes) > maxScanHead+maxScanTail {
 		cleaned = string(runes[:maxScanHead]) + "\n" + string(runes[len(runes)-maxScanTail:])
 	}
-	normText := linguistics.NormalizeText(cleaned)
+	cleanNoPaths := stripURLsAndFSPaths(cleaned)
+	normText := linguistics.NormalizeText(cleanNoPaths)
 
 	rawTokens := linguistics.Tokenize(normText)
 	var tokens, flatWords []string
@@ -720,6 +732,20 @@ func (m *Matcher) matchPrompt(text string, maxHits int, explain bool) ([]MatchHi
 		for _, p := range append([]string{tok}, parts...) {
 			if p != "" && !tokSeen[p] {
 				tokSeen[p], tokens = true, append(tokens, p)
+			}
+		}
+	}
+
+	proseTokens := tokSeen
+	if strings.ContainsAny(cleanNoPaths, "/\\") {
+		proseNorm := linguistics.NormalizeText(StripURLsAndPaths(cleanNoPaths))
+		proseTokens = make(map[string]bool, len(tokens))
+		for _, pt := range linguistics.Tokenize(proseNorm) {
+			proseTokens[pt] = true
+			for _, part := range strings.FieldsFunc(pt, func(r rune) bool { return r == '-' || r == '_' }) {
+				if part != "" {
+					proseTokens[part] = true
+				}
 			}
 		}
 	}
@@ -790,19 +816,24 @@ func (m *Matcher) matchPrompt(text string, maxHits int, explain bool) ([]MatchHi
 				}
 			}
 			glued := strings.Join(chunk, "")
-			if utf8.RuneCountInString(glued) > maxSplitLen {
+			gluedRL := utf8.RuneCountInString(glued)
+			if gluedRL < 4 || gluedRL > maxSplitLen {
 				continue
 			}
 			ok := mc.tryEntries(m.exactSingle[glued], src, "dictation_split", 0.94, glued) ||
 				mc.tryForms(m.joinedPhrase[glued], src, "dictation_split", 0.94)
-			if !ok {
+			blockStemGlue := ruShortFuncWords[chunk[0]] &&
+				!slices.ContainsFunc(chunk[1:], func(w string) bool {
+					return utf8.RuneCountInString(w) > 4 && !linguistics.IsCommonVerbOrWord(w, m.languages)
+				})
+			if !ok && !blockStemGlue {
 				for _, st := range linguistics.StemVariants(glued, m.languages) {
-					if !linguistics.IsCommonWord(st, m.languages) {
+					if utf8.RuneCountInString(st) >= 4 && !linguistics.IsCommonWord(st, m.languages) {
 						ok = mc.tryKey(st, src, "dictation_split", 0.92, 0.92) || ok
 					}
 				}
 			}
-			if !ok {
+			if !ok && !blockStemGlue {
 				if sk := linguistics.PhoneticSkeleton(glued); len(sk) >= 5 {
 					mc.tryCrossPhonetic(sk, linguistics.HasLatin(glued), linguistics.HasCyrillic(glued), src, "dictation_split", 0.89, false)
 				}
@@ -838,6 +869,17 @@ func (m *Matcher) matchPrompt(text string, maxHits int, explain bool) ([]MatchHi
 		if mc.tryStems(tok, tok, "stem", 0.92, 0.92, 4, true, !stemOK, tokLat, tokCyr) || stemOK {
 			continue
 		}
+		if tokCyr && !tokLat && tokRL >= 5 && slices.Contains(m.languages, "ru") {
+			aspOK := false
+			for _, st := range linguistics.RuAspectVerbStems(tok) {
+				if !linguistics.IsCommonWord(st, m.languages) {
+					aspOK = mc.tryEntries(m.exactSingle[st], tok, "stem", 0.91, st) || aspOK
+				}
+			}
+			if aspOK {
+				continue
+			}
+		}
 		tokSkel := linguistics.PhoneticSkeleton(tok)
 		if len(tokSkel) >= 3 && mc.tryCrossPhonetic(tokSkel, tokLat, tokCyr, tok, "translit", 0.90, false) {
 			continue
@@ -849,10 +891,10 @@ func (m *Matcher) matchPrompt(text string, maxHits int, explain bool) ([]MatchHi
 		if tokRL >= 5 && mc.tryDictationGlue(tok, tokRL, tokLat, tokCyr) {
 			continue
 		}
-		if tokRL >= 4 && mc.tryTypo(tok, tokRL, tokSkel, tokLat, tokCyr) {
+		if proseTokens[tok] && tokRL >= 5 && mc.tryTypo(tok, tokRL, tokSkel, tokLat, tokCyr) {
 			continue
 		}
-		if tokRL >= 7 {
+		if proseTokens[tok] && tokRL >= 7 {
 			mc.tryEmbeddedSubstring(tok, tokRL)
 		}
 	}
@@ -911,8 +953,7 @@ func layoutPunctCandidates(wsTok string) []string {
 }
 
 func (m *Matcher) formIsAmbiguous(f string) bool {
-	rl := utf8.RuneCountInString(f)
-	return f == "" || m.ambiguousForms[f] || !(rl >= 4 || (rl == 3 && linguistics.IsASCII(f) && linguistics.HasLatin(f)))
+	return f == "" || m.ambiguousForms[f] || utf8.RuneCountInString(f) <= 4
 }
 
 // FormatHintsWithEmitted formats compact advisory hints respecting maxChars (in runes).
@@ -958,14 +999,69 @@ func (m *Matcher) HasExactSingle(key string) bool { return len(m.exactSingle[key
 
 // StripURLsAndPaths removes URLs, file paths, and common source-file names from text (used by audit).
 func StripURLsAndPaths(text string) string {
+	if strings.ContainsAny(text, "/\\:") {
+		text = getEmbeddedURLRe().ReplaceAllString(text, " ")
+	}
 	var out []string
 	for _, w := range strings.Fields(text) {
 		low := strings.ToLower(strings.Trim(w, "()\"'`«»[]{}.,;:!?"))
-		if !strings.HasPrefix(low, "http://") && !strings.HasPrefix(low, "https://") && !strings.HasPrefix(low, "www.") && !isFilePathOrExt(low) {
+		if !strings.HasPrefix(low, "http://") && !strings.HasPrefix(low, "https://") && !strings.HasPrefix(low, "file://") && !strings.HasPrefix(low, "www.") && !isFilePathOrExt(low) {
 			out = append(out, w)
 		}
 	}
 	return strings.Join(out, " ")
+}
+
+// stripURLsAndFSPaths strips URLs, unambiguous filesystem paths (including /Users/<name>/...),
+// and source-file names while preserving short slash pairs like "ci/cd" or "docker/k8s".
+func stripURLsAndFSPaths(text string) string {
+	if !strings.ContainsAny(text, "/\\:.") {
+		return text
+	}
+	if strings.ContainsAny(text, "/\\:") {
+		text = getEmbeddedURLRe().ReplaceAllString(text, " ")
+	}
+	var out []string
+	for _, w := range strings.Fields(text) {
+		low := strings.ToLower(strings.Trim(w, "()\"'`«»[]{}.,;:!?"))
+		if strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") || strings.HasPrefix(low, "file://") || strings.HasPrefix(low, "www.") || isExplicitFSPath(low) {
+			continue
+		}
+		out = append(out, w)
+	}
+	return strings.Join(out, " ")
+}
+
+func isExplicitFSPath(tok string) bool {
+	if tok == "" {
+		return false
+	}
+	if len(tok) >= 3 && ((tok[0] >= 'a' && tok[0] <= 'z') || (tok[0] >= 'A' && tok[0] <= 'Z')) && tok[1] == ':' && (tok[2] == '\\' || tok[2] == '/') {
+		return true
+	}
+	if strings.ContainsAny(tok, "/\\") {
+		norm := strings.ReplaceAll(tok, "\\", "/")
+		if !strings.ContainsFunc(norm, func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("/._-~:", r)
+		}) {
+			if strings.HasPrefix(norm, "/") || strings.HasPrefix(norm, "~/") || strings.HasPrefix(norm, "./") || strings.HasPrefix(norm, "../") {
+				return len(norm) >= 2
+			}
+			parts := strings.Split(norm, "/")
+			if len(parts) >= 3 && parts[len(parts)-1] != "" {
+				return true
+			}
+			if len(parts) == 2 && parts[1] != "" {
+				if dot := strings.LastIndexByte(parts[1], '.'); dot > 0 && dot < len(parts[1])-1 && fileExtensions[parts[1][dot+1:]] {
+					return true
+				}
+			}
+		}
+	}
+	if dot := strings.LastIndexByte(tok, '.'); dot > 0 && dot < len(tok)-1 {
+		return fileExtensions[tok[dot+1:]]
+	}
+	return false
 }
 
 func isFilePathOrExt(tok string) bool {

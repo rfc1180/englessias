@@ -33,10 +33,18 @@ type ImpactOptions struct {
 	Sources       []config.SourceSpec
 }
 
-// TermHitCount pairs a helped term with its hit count.
+// TriggerHitCount pairs a matched surface token and match type with its hit count.
+type TriggerHitCount struct {
+	Token     string `json:"token"`
+	MatchType string `json:"match_type"`
+	Count     int    `json:"count"`
+}
+
+// TermHitCount pairs a helped term with its hit count and top observed triggers.
 type TermHitCount struct {
-	Term  string `json:"term"`
-	Count int    `json:"count"`
+	Term     string            `json:"term"`
+	Count    int               `json:"count"`
+	Triggers []TriggerHitCount `json:"triggers,omitempty"`
 }
 
 // LatencySummary summarizes observed hook latency percentiles in ms.
@@ -59,6 +67,7 @@ type ObservedMetrics struct {
 	HookTaxTokens       int            `json:"hook_tax_tokens"`
 	AvgTokensPerHint    float64        `json:"avg_tokens_per_hint"`
 	LatencyMS           LatencySummary `json:"latency_ms"`
+	Agents              map[string]int `json:"agents,omitempty"`
 	Stages              map[string]int `json:"stages"`
 	MatchTypes          map[string]int `json:"match_types"`
 	TopHelpedTerms      []TermHitCount `json:"top_helped_terms"`
@@ -139,21 +148,82 @@ func findNewCandidateTerms(postAudit AuditReport, root string, langs []string, l
 	return out
 }
 
+func parseMatchPair(raw string) (tok, term, mtype string, ok bool) {
+	if !strings.HasSuffix(raw, ")") {
+		return "", "", "", false
+	}
+	open := strings.LastIndexByte(raw, '(')
+	if open <= 0 || open >= len(raw)-1 {
+		return "", "", "", false
+	}
+	mtype = strings.TrimSpace(raw[open+1 : len(raw)-1])
+	left := raw[:open]
+	tok, term, ok = strings.Cut(left, "->")
+	tok, term = strings.TrimSpace(tok), strings.TrimSpace(term)
+	if !ok || tok == "" || term == "" || mtype == "" {
+		return "", "", "", false
+	}
+	return tok, term, mtype, true
+}
+
+// FormatTermTriggers formats observed triggers as "tok[type]×N, ...".
+func FormatTermTriggers(triggers []TriggerHitCount, maxItems int) string {
+	if len(triggers) == 0 {
+		return ""
+	}
+	n := len(triggers)
+	if maxItems > 0 && n > maxItems {
+		n = maxItems
+	}
+	parts := make([]string, n)
+	for i := range n {
+		tr := triggers[i]
+		parts[i] = fmt.Sprintf("%s[%s]×%d", tr.Token, tr.MatchType, tr.Count)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// FormatAgentCounts renders sorted agent check counts (e.g. "antigravity=42, codex=12").
+func FormatAgentCounts(agents map[string]int) string {
+	if len(agents) == 0 {
+		return ""
+	}
+	type kv struct {
+		k string
+		v int
+	}
+	kvs := make([]kv, 0, len(agents))
+	for k, v := range agents {
+		kvs = append(kvs, kv{k, v})
+	}
+	slices.SortFunc(kvs, func(a, b kv) int { return cmp.Or(cmp.Compare(b.v, a.v), cmp.Compare(a.k, b.k)) })
+	parts := make([]string, len(kvs))
+	for i, p := range kvs {
+		parts[i] = fmt.Sprintf("%s=%d", p.k, p.v)
+	}
+	return strings.Join(parts, ", ")
+}
+
 func computeObserved(mpath string, days int) ObservedMetrics {
 	cutoffTS := float64(time.Now().Unix()) - float64(days)*86400.0
 	stages, matchTypes, topTerms := make(map[string]int), make(map[string]int), make(map[string]int)
+	agents := make(map[string]int)
+	type trigKey struct{ tok, mtype string }
+	termTriggers := make(map[string]map[trigKey]int)
 	var latAll, latS1 []float64
 	var rowsN, totalHintTokens, totalHintsFired, totalSoftHits, deformedRescues, exactOnlyHits int
 	if raw, err := os.ReadFile(mpath); err == nil {
 		for _, line := range strings.Split(string(raw), "\n") {
 			var r struct {
 				TS, Stage  string
+				Agent      string   `json:"agent"`
 				MS         float64
 				HintsN     int      `json:"hints_n"`
 				SoftHits   int      `json:"soft_hits"`
 				HintTokens int      `json:"hint_tokens"`
 				MatchTypes []string `json:"match_types"`
 				Terms      []string `json:"terms"`
+				Matches    []string `json:"matches"`
 			}
 			if line = strings.TrimSpace(line); line == "" || json.Unmarshal([]byte(line), &r) != nil {
 				continue
@@ -166,6 +236,9 @@ func computeObserved(mpath string, days int) ObservedMetrics {
 			stages[st]++
 			if st != "fast_inv" {
 				latAll = append(latAll, r.MS)
+				if ag := strings.TrimSpace(r.Agent); ag != "" {
+					agents[ag]++
+				}
 			}
 			if st == "stage1_hit" {
 				latS1 = append(latS1, r.MS)
@@ -189,6 +262,14 @@ func computeObserved(mpath string, days int) ObservedMetrics {
 			for _, t := range r.Terms {
 				topTerms[t]++
 			}
+			for _, mp := range r.Matches {
+				if tok, term, mtype, ok := parseMatchPair(mp); ok {
+					if termTriggers[term] == nil {
+						termTriggers[term] = make(map[trigKey]int, 4)
+					}
+					termTriggers[term][trigKey{tok, mtype}]++
+				}
+			}
 		}
 	}
 	avgTok := 0.0
@@ -197,16 +278,30 @@ func computeObserved(mpath string, days int) ObservedMetrics {
 	}
 	helped := make([]TermHitCount, 0, len(topTerms))
 	for term, cnt := range topTerms {
-		helped = append(helped, TermHitCount{term, cnt})
+		var trigs []TriggerHitCount
+		if tm := termTriggers[term]; len(tm) > 0 {
+			trigs = make([]TriggerHitCount, 0, len(tm))
+			for k, c := range tm {
+				trigs = append(trigs, TriggerHitCount{Token: k.tok, MatchType: k.mtype, Count: c})
+			}
+			slices.SortFunc(trigs, func(a, b TriggerHitCount) int {
+				return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(a.Token, b.Token), cmp.Compare(a.MatchType, b.MatchType))
+			})
+			trigs = trigs[:min(len(trigs), 5)]
+		}
+		helped = append(helped, TermHitCount{Term: term, Count: cnt, Triggers: trigs})
 	}
 	slices.SortFunc(helped, func(a, b TermHitCount) int { return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(a.Term, b.Term)) })
+	if len(agents) == 0 {
+		agents = nil
+	}
 	return ObservedMetrics{
 		WindowDays: days, HookInvocations: rowsN, UserPromptChecks: len(latAll),
 		HintsFired: totalHintsFired, SoftHits: totalSoftHits, FireRatePct: pctOf(totalHintsFired, len(latAll)),
 		DeformedTermRescues: deformedRescues, ExactOnlyHits: exactOnlyHits,
 		HookTaxTokens: totalHintTokens, AvgTokensPerHint: avgTok,
 		LatencyMS: LatencySummary{percentile(latAll, 50), percentile(latAll, 95), percentile(latS1, 50)},
-		Stages:    stages, MatchTypes: matchTypes, TopHelpedTerms: helped[:min(len(helped), 15)],
+		Agents:    agents, Stages: stages, MatchTypes: matchTypes, TopHelpedTerms: helped[:min(len(helped), 15)],
 	}
 }
 
@@ -301,6 +396,9 @@ func FormatImpactMarkdown(rep ImpactReport) string {
 		{"Avg hint size", fmt.Sprintf("~%.0f tok", obs.AvgTokensPerHint)},
 		{"Total hook token tax", FormatIntCommas(obs.HookTaxTokens) + " tok"},
 	}
+	if len(obs.Agents) > 0 {
+		obsRows = append(obsRows, []string{"Agents", FormatAgentCounts(obs.Agents)})
+	}
 	lines = append(lines, RenderTable([]string{"Metric", "Value"}, obsRows, []string{"l", "r"}, nil, false)...)
 	lines = append(lines, "", "## Before / After (per-chat normalized)", "")
 	if ba.Status == "ready" {
@@ -330,7 +428,11 @@ func FormatImpactMarkdown(rep ImpactReport) string {
 	if len(obs.TopHelpedTerms) > 0 {
 		lines = append(lines, "", "## Top Helped Terms", "")
 		for _, it := range obs.TopHelpedTerms[:min(10, len(obs.TopHelpedTerms))] {
-			lines = append(lines, fmt.Sprintf("- `%s` — %d hits", mdCell(it.Term), it.Count))
+			trigPart := ""
+			if len(it.Triggers) > 0 {
+				trigPart = fmt.Sprintf(" (%s)", mdCell(FormatTermTriggers(it.Triggers, 4)))
+			}
+			lines = append(lines, fmt.Sprintf("- `%s` — %d hits%s", mdCell(it.Term), it.Count, trigPart))
 		}
 	}
 	if len(ba.NewCandidateTerms) > 0 {

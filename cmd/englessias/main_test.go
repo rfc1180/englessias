@@ -414,3 +414,269 @@ func TestCLIRememberRefLexiconExportImportRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestCLIAuditVerboseSessionTailsAndShortReasons(t *testing.T) {
+	dir := t.TempDir()
+	home := filepath.Join(dir, "englessias_home")
+	t.Setenv("ENGLESSIAS_HOME", home)
+
+	sessDir := filepath.Join(dir, ".codex", "sessions")
+	if err := os.MkdirAll(sessDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	f1 := filepath.Join(sessDir, "rollout-2026-12-14T10-00-00-aaaa11112222.jsonl")
+	f2 := filepath.Join(sessDir, "rollout-2026-12-14T10-05-00-bbbb33334444.jsonl")
+	writeLines := func(path string, lines ...string) {
+		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+	}
+	writeLines(f1,
+		`{"role":"user","timestamp":"2026-12-14T10:00:00Z","content":"проверь фоксбот конфиг"}`,
+		`{"role":"assistant","timestamp":"2026-12-14T10:00:08Z","usage":{"total_tokens":2000},"content":[{"type":"tool_use","name":"memory_search","input":{"query":"foxbot"}},{"type":"tool_use","name":"grep","input":{"pattern":"foxbot"}}]}`,
+	)
+	writeLines(f2,
+		`{"role":"user","timestamp":"2026-12-14T10:05:00Z","content":"нет, я имел в виду фоксбот сервис"}`,
+		`{"role":"assistant","timestamp":"2026-12-14T10:05:06Z","usage":{"total_tokens":1500},"content":"Уточните, что такое фоксбот?"}`,
+	)
+
+	var out, errBuf bytes.Buffer
+	rc := run([]string{"audit", "--source", filepath.Join(sessDir, "*.jsonl"), "--verbose"}, strings.NewReader(""), &out, &errBuf)
+	if rc != 0 {
+		t.Fatalf("audit --verbose failed: rc=%d err=%q", rc, errBuf.String())
+	}
+	got := out.String()
+	if strings.Contains(got, "rollout-2026") {
+		t.Errorf("verbose Top sessions should show unique tails instead of rollout-2026:\n%s", got)
+	}
+	if !strings.Contains(got, "…aaa11112222") || !strings.Contains(got, "…bbb33334444") {
+		t.Errorf("expected unique rollout tails in Top sessions:\n%s", got)
+	}
+	for _, want := range []string{"memory, cross-script", "clarify, confusion"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("expected short reason label %q in output:\n%s", want, got)
+		}
+	}
+	for _, raw := range []string{"memory_lookup", "cross_script_search", "targeted_search", "agent_confusion"} {
+		if strings.Contains(got, raw) {
+			t.Errorf("raw reason code %q should not appear in CLI verbose table:\n%s", raw, got)
+		}
+	}
+}
+
+func TestCLIScanFullKindExportAndVerify(t *testing.T) {
+	dir := t.TempDir()
+	home := filepath.Join(dir, "englessias_home")
+	t.Setenv("ENGLESSIAS_HOME", home)
+
+	var out, errBuf bytes.Buffer
+
+	// 1. remember --kind + export --kind (vocab-txt default skips phrase)
+	if rc := run([]string{"remember", "Docker", "Container runtime", "--aliases", "докер", "--kind", "term"}, strings.NewReader(""), &out, &errBuf); rc != 0 {
+		t.Fatalf("remember term failed: rc=%d err=%q", rc, errBuf.String())
+	}
+	out.Reset()
+	errBuf.Reset()
+	if rc := run([]string{"remember", "ShipNow", "Deploy staging", "--aliases", "выкати сборку", "--kind", "phrase"}, strings.NewReader(""), &out, &errBuf); rc != 0 {
+		t.Fatalf("remember phrase failed: rc=%d err=%q", rc, errBuf.String())
+	}
+	out.Reset()
+	errBuf.Reset()
+	if rc := run([]string{"remember", "Runbook", "Ops docs", "--aliases", "ранбук", "--ref", "docs/ops.md", "--kind", "ref"}, strings.NewReader(""), &out, &errBuf); rc != 0 {
+		t.Fatalf("remember ref failed: rc=%d err=%q", rc, errBuf.String())
+	}
+	out.Reset()
+	errBuf.Reset()
+	if rc := run([]string{"remember", "Nomad", "Cluster scheduler", "--aliases", "номад", "--when", "кластер,джоба"}, strings.NewReader(""), &out, &errBuf); rc != 0 {
+		t.Fatalf("remember Nomad failed: rc=%d err=%q", rc, errBuf.String())
+	}
+
+	out.Reset()
+	if rc := run([]string{"export", "--format", "vocab-txt"}, strings.NewReader(""), &out, &errBuf); rc != 0 {
+		t.Fatalf("export vocab-txt failed: rc=%d err=%q", rc, errBuf.String())
+	}
+	if strings.Contains(out.String(), "ShipNow") || !strings.Contains(out.String(), "Docker") || !strings.Contains(out.String(), "Runbook") {
+		t.Fatalf("vocab-txt default should include term+ref and skip phrase, got:\n%s", out.String())
+	}
+	out.Reset()
+	if rc := run([]string{"export", "--format", "vocab-txt", "--kind", "all"}, strings.NewReader(""), &out, &errBuf); rc != 0 {
+		t.Fatalf("export vocab-txt --kind all failed: rc=%d err=%q", rc, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "ShipNow") {
+		t.Fatalf("vocab-txt --kind all should include phrase, got:\n%s", out.String())
+	}
+
+	// 2. verify command: positive, negative (-|), anti-collision (!Term|), stdin & file, JSON & exit codes, zero metrics mutation!
+	verifySuite := strings.Join([]string{
+		"# Regression & anti-collision suite",
+		"",
+		"Docker|подними контейнер докером",
+		"-|обычный разговор без терминов",
+		"!Nomad|подними контейнер докером",
+		"Nomad|обнови кластер в номад",
+	}, "\n") + "\n"
+	out.Reset()
+	errBuf.Reset()
+	if rc := run([]string{"verify", "-"}, strings.NewReader(verifySuite), &out, &errBuf); rc != 0 || !strings.Contains(out.String(), "PASS: 4/4") {
+		t.Fatalf("verify stdin pass failed: rc=%d out=%q err=%q", rc, out.String(), errBuf.String())
+	}
+	if _, err := os.Stat(filepath.Join(home, "metrics.jsonl")); !os.IsNotExist(err) {
+		t.Fatalf("verify must never create metrics.jsonl")
+	}
+
+	// Failing verify case returns exit 1 with structured JSON and zero stderr noise.
+	verifyFailPath := filepath.Join(dir, "fail.txt")
+	if err := os.WriteFile(verifyFailPath, []byte("Docker|обычный текст\n-|подними докером\n!Docker|подними докером\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errBuf.Reset()
+	if rc := run([]string{"verify", verifyFailPath, "--json"}, strings.NewReader(""), &out, &errBuf); rc != 1 {
+		t.Fatalf("expected verify exit 1 on failure, got %d (out=%q err=%q)", rc, out.String(), errBuf.String())
+	}
+	if errBuf.Len() != 0 {
+		t.Fatalf("failing verify should not print extra stderr noise: %q", errBuf.String())
+	}
+	var vrep map[string]any
+	if err := json.Unmarshal(out.Bytes(), &vrep); err != nil {
+		t.Fatalf("verify --json invalid: %v (%s)", err, out.String())
+	}
+	if vrep["pass"] != false || int(vrep["failed"].(float64)) != 3 {
+		t.Fatalf("unexpected verify --json report: %+v", vrep)
+	}
+
+	// verify --lexicon PATH tests against standalone lexicon file read-only.
+	altLex := filepath.Join(dir, "alt.tsv")
+	if err := os.WriteFile(altLex, []byte("term\taliases\tmeaning\nK9s\tк9с\tKubernetes UI\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errBuf.Reset()
+	if rc := run([]string{"verify", "-", "--lexicon", altLex}, strings.NewReader("K9s|открой к9с\n!Docker|подними докером\n"), &out, &errBuf); rc != 0 {
+		t.Fatalf("verify --lexicon failed: rc=%d out=%q err=%q", rc, out.String(), errBuf.String())
+	}
+
+	// 3. audit --limit 0 / --full + scan incremental checkpointing
+	sessDir := filepath.Join(dir, "sessions")
+	if err := os.MkdirAll(sessDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 4; i++ {
+		p := filepath.Join(sessDir, "s"+string(rune('a'+i))+".jsonl")
+		lines := []string{
+			`{"role":"user","timestamp":"2026-12-14T10:00:00Z","content":"запусти ночной прогон пожалуйста"}`,
+			`{"role":"assistant","timestamp":"2026-12-14T10:00:05Z","content":"Ок."}`,
+		}
+		if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	glob := filepath.Join(sessDir, "*.jsonl")
+
+	out.Reset()
+	errBuf.Reset()
+	if rc := run([]string{"audit", "--source", glob, "--limit", "0", "--top", "0", "--json"}, strings.NewReader(""), &out, &errBuf); rc != 0 {
+		t.Fatalf("audit --limit 0 failed: rc=%d err=%q", rc, errBuf.String())
+	}
+	var arep map[string]any
+	if err := json.Unmarshal(out.Bytes(), &arep); err != nil || int(arep["sessions_scanned"].(float64)) != 4 {
+		t.Fatalf("audit --limit 0 unexpected: %s", out.String())
+	}
+
+	// scan read-only does not save scan_state.json
+	out.Reset()
+	errBuf.Reset()
+	if rc := run([]string{"scan", "--source", glob}, strings.NewReader(""), &out, &errBuf); rc != 0 || !strings.Contains(out.String(), "Read-only scan") {
+		t.Fatalf("scan read-only failed: rc=%d out=%q err=%q", rc, out.String(), errBuf.String())
+	}
+	if _, err := os.Stat(filepath.Join(home, "scan_state.json")); !os.IsNotExist(err) {
+		t.Fatalf("scan read-only must not create scan_state.json")
+	}
+
+	// scan --advance saves scan_state.json, next scan sees 0 new sessions
+	out.Reset()
+	errBuf.Reset()
+	if rc := run([]string{"scan", "--source", glob, "--advance"}, strings.NewReader(""), &out, &errBuf); rc != 0 || !strings.Contains(out.String(), "Checkpoint saved:") {
+		t.Fatalf("scan --advance failed: rc=%d out=%q err=%q", rc, out.String(), errBuf.String())
+	}
+	out.Reset()
+	errBuf.Reset()
+	if rc := run([]string{"scan", "--source", glob, "--json"}, strings.NewReader(""), &out, &errBuf); rc != 0 {
+		t.Fatalf("second scan failed: rc=%d err=%q", rc, errBuf.String())
+	}
+	var srep map[string]any
+	if err := json.Unmarshal(out.Bytes(), &srep); err != nil || int(srep["sessions_scanned"].(float64)) != 0 {
+		t.Fatalf("expected 0 new sessions after checkpoint advance, got: %s", out.String())
+	}
+}
+
+func TestCLIAuditAndScanUncoveredFlags(t *testing.T) {
+	dir := t.TempDir()
+	home := filepath.Join(dir, "englessias_home")
+	t.Setenv("ENGLESSIAS_HOME", home)
+
+	sessDir := filepath.Join(dir, "sessions")
+	if err := os.MkdirAll(sessDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 4; i++ {
+		p := filepath.Join(sessDir, "u"+string(rune('a'+i))+".jsonl")
+		lines := []string{
+			`{"role":"user","timestamp":"2026-12-14T10:00:00Z","content":"проверь zephyrus и quasar для k8s и b2b"}`,
+			`{"role":"assistant","timestamp":"2026-12-14T10:00:05Z","content":"Ок."}`,
+			`{"role":"user","timestamp":"2026-12-14T10:01:00Z","content":"разверни"}`,
+			`{"role":"assistant","timestamp":"2026-12-14T10:01:02Z","content":"Ок."}`,
+			`{"role":"user","timestamp":"2026-12-14T10:02:00Z","content":"и далее"}`,
+			`{"role":"assistant","timestamp":"2026-12-14T10:02:02Z","content":"Ок."}`,
+		}
+		if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	glob := filepath.Join(sessDir, "*.jsonl")
+
+	// Standalone lexicon file passed via --lexicon PATH
+	lexPath := filepath.Join(dir, "wave1.tsv")
+	if err := os.WriteFile(lexPath, []byte("term\taliases\tmeaning\nZephyrus\tзефирус\tBuild runner\nK8s\tк8с\tCluster\nDeepDive\tразверни\tGo deeper\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errBuf bytes.Buffer
+	rc := run([]string{"audit", "--source", glob, "--full", "--uncovered", "--lexicon", lexPath, "--top", "250", "--json"}, strings.NewReader(""), &out, &errBuf)
+	if rc != 0 {
+		t.Fatalf("audit --uncovered failed: rc=%d err=%q", rc, errBuf.String())
+	}
+	var rep map[string]any
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+		t.Fatalf("invalid json: %v (%s)", err, out.String())
+	}
+	cov, ok := rep["coverage_stats"].(map[string]any)
+	if !ok || int(cov["lexicon_entries"].(float64)) != 3 || int(cov["acronyms_covered"].(float64)) != 1 || int(cov["utterances_covered"].(float64)) != 1 {
+		t.Fatalf("unexpected coverage_stats: %+v", rep["coverage_stats"])
+	}
+	if strings.Contains(out.String(), `"term": "k8s"`) {
+		t.Fatalf("covered acronym k8s leaked into --uncovered audit JSON:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), `"term": "b2b"`) || !strings.Contains(out.String(), `"phrase": "и далее"`) {
+		t.Fatalf("expected uncovered b2b and 'и далее' in audit JSON:\n%s", out.String())
+	}
+
+	// scan --uncovered --lexicon PATH --json also works cleanly
+	out.Reset()
+	errBuf.Reset()
+	rc = run([]string{"scan", "--source", glob, "--uncovered", "--lexicon", lexPath, "--json"}, strings.NewReader(""), &out, &errBuf)
+	if rc != 0 {
+		t.Fatalf("scan --uncovered failed: rc=%d err=%q", rc, errBuf.String())
+	}
+	if !strings.Contains(out.String(), `"coverage_stats"`) || !strings.Contains(out.String(), `"top_recurring_acronyms"`) || !strings.Contains(out.String(), `"top_short_utterances"`) {
+		t.Fatalf("scan --uncovered JSON missing expected keys:\n%s", out.String())
+	}
+
+	// Invalid --lexicon path returns non-zero error
+	out.Reset()
+	errBuf.Reset()
+	rc = run([]string{"audit", "--source", glob, "--uncovered", "--lexicon", filepath.Join(dir, "missing.json")}, strings.NewReader(""), &out, &errBuf)
+	if rc == 0 {
+		t.Fatalf("expected error on missing --lexicon path")
+	}
+}

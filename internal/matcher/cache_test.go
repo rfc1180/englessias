@@ -18,9 +18,9 @@ func TestMatcherCacheHitInvalidateAndFailOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries := []lexicon.TermEntry{
-		{Term: "Docker", Meaning: "Container runtime", Aliases: []string{"докер", "док"}, When: []string{"контейнер", "порт"}},
-		{Term: "Git", Meaning: "Version control", Aliases: []string{"гит"}},
-		{Term: "PostgreSQL", Meaning: "Relational DB", Aliases: []string{"постгрес", "постгре"}},
+		{Term: "Docker", Meaning: "Container runtime", Aliases: []string{"докер", "док"}, When: []string{"контейнер", "порт"}, Kind: "term"},
+		{Term: "Git", Meaning: "Version control", Aliases: []string{"гит"}, Kind: "ref"},
+		{Term: "PostgreSQL", Meaning: "Relational DB", Aliases: []string{"постгрес", "постгре"}, Kind: "phrase"},
 	}
 
 	loads := 0
@@ -61,7 +61,7 @@ func TestMatcherCacheHitInvalidateAndFailOpen(t *testing.T) {
 			t.Fatalf("parity mismatch on %q: cold=%d cached=%d", prompt, len(h1), len(h2))
 		}
 		for i := range h1 {
-			if h1[i].Entry.Term != h2[i].Entry.Term || h1[i].MatchType != h2[i].MatchType {
+			if h1[i].Entry.Term != h2[i].Entry.Term || h1[i].MatchType != h2[i].MatchType || h1[i].Entry.Kind != h2[i].Entry.Kind {
 				t.Errorf("hit %d mismatch on %q: cold=%+v cached=%+v", i, prompt, h1[i], h2[i])
 			}
 		}

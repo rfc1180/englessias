@@ -73,8 +73,8 @@ As a result, a single short tool name (`git`, `api`, `k8s`, `pg`, `pr`) explodes
 - **Spoken / spelled-out English acronyms:** 2–5 adjacent spoken Cyrillic letter names assemble into ASCII acronyms (`эс кью эль → sql`, `эс эс эйч → ssh`, `ди эн эс → dns`, `си эл ай → cli`, `ай ди и → ide`) and match strictly against exact/joined lexicon keys with `passesContext` enforced.
 
 ### 5. Bounded Typo Tolerance (Damerau-Levenshtein)
-- **Examples:** `кубернетси` → `Kubernetes`, `постгрсе` → `PostgreSQL`, `докр` → `Docker`.
-- **Rule:** Max 1 edit (including adjacent transposition) for 4–7 rune words; max 2 edits for 8+ rune words. Short words (4–5 runes) must share the first rune, best confidence per term is kept across all aliases, and common words/verbs are excluded.
+- **Examples:** `кубернетси` → `Kubernetes`, `постгрсе` → `PostgreSQL`.
+- **Rule:** Max 1 edit (including adjacent transposition) for 5–7 rune words; max 2 edits for 8+ rune words (both query token and lexicon form must be ≥ 5 runes). Short 5-rune words must share the first rune, best confidence per term is kept across all aliases, URLs/file paths are excluded, and common words/verbs (including their stems) are shielded.
 
 ### 6. Wrong Keyboard Layout (e.g., QWERTY ↔ ЙЦУКЕН)
 - **Examples:** `пше` → `git`, `л8ы` → `k8s`, `r8c` → `к8с`, `{hjv` → `хром`, `,'r` → `бэк`, `dt,` → `веб`.

@@ -72,8 +72,11 @@ func Test01_SuffixInflectionsReflexiveImperativeAndENPlurals(t *testing.T) {
 		}
 	}
 
-	// Detailed Russian verb morphology & common verbs
-	verbCases := map[string]string{
+	// Detailed Russian verb morphology: strictly end-only RuStemFromEnd vs query-only RuAspectVerbStems
+	if stems := linguistics.RuStemFromEnd("деплоят"); !containsStr(stems, "деплой") {
+		t.Errorf("RuStemFromEnd(деплоят) = %v, want деплой", stems)
+	}
+	aspectVerbCases := map[string]string{
 		"запушивали": "пуш",
 		"запушьте":   "пуш",
 		"запушу":     "пуш",
@@ -83,15 +86,16 @@ func Test01_SuffixInflectionsReflexiveImperativeAndENPlurals(t *testing.T) {
 		"задеплойте": "деплой",
 		"задеплою":   "деплой",
 		"задеплой":   "деплой",
-		"деплоят":    "деплой",
 	}
-	for word, wantStem := range verbCases {
-		stems := linguistics.RuStemFromEnd(word)
-		if !containsStr(stems, wantStem) {
-			t.Errorf("RuStemFromEnd(%q) = %v, want %q", word, stems, wantStem)
+	for word, wantStem := range aspectVerbCases {
+		if stems := linguistics.RuAspectVerbStems(word); !containsStr(stems, wantStem) {
+			t.Errorf("RuAspectVerbStems(%q) = %v, want %q", word, stems, wantStem)
+		}
+		if endOnly := linguistics.RuStemFromEnd(word); containsStr(endOnly, wantStem) {
+			t.Errorf("RuStemFromEnd(%q) must be strictly end-only and not strip prefix to %q (got %v)", word, wantStem, endOnly)
 		}
 	}
-	for _, v := range []string{"посмотрите", "проверьте", "пересоберите", "собрал", "посмотреть"} {
+	for _, v := range []string{"посмотрите", "проверьте", "пересоберите", "собрал", "посмотреть", "вылезает"} {
 		if !linguistics.RuIsCommonVerb(v) {
 			t.Errorf("expected RuIsCommonVerb(%q) == true", v)
 		}
@@ -878,6 +882,130 @@ func Test12_ShortRuVowelInflectionsTypoGuardsAndEmbeddedASRFallback(t *testing.T
 	} {
 		if hits := mEmb.MatchPrompt(neg, 5); len(hits) != 0 {
 			t.Errorf("embedded ASR negative prompt %q: expected 0 hits, got %+v", neg, hits)
+		}
+	}
+}
+
+func Test13_FalsePositiveRegressionsTypoSplitPrefixAndPaths(t *testing.T) {
+	entries := lexicon.ParseTSV(lexicon.DemoTSV(), "example")
+	entries = append(entries,
+		lexicon.TermEntry{Term: "ShortAlias4", Meaning: "4-rune synthetic alias", Aliases: []string{"чемо"}},
+		lexicon.TermEntry{Term: "HalfLike", Meaning: "Near common noun inflection", Aliases: []string{"половинк"}},
+		lexicon.TermEntry{Term: "ShortSplit3", Meaning: "3-rune synthetic alias", Aliases: []string{"вов"}},
+		lexicon.TermEntry{Term: "SummaryPhrase", Meaning: "Multi-word phrase split test", Aliases: []string{"по факту"}},
+		lexicon.TermEntry{Term: "OverlapIssue", Meaning: "Prefixed verb alias", Aliases: []string{"накручивает", "загружает"}},
+		lexicon.TermEntry{Term: "AliceService", Meaning: "Synthetic service name", Aliases: []string{"alice", "alica"}},
+	)
+	m := matcher.New(entries, []string{"ru", "en"})
+
+	// 1. No 4-char typo noise & no typo on inflected common words
+	for _, neg := range []string{
+		"чего происходит с сервисом",
+		"осталась половина и половины данных нет",
+	} {
+		if hits := m.MatchPrompt(neg, 5); len(hits) != 0 {
+			t.Errorf("typo guard regression on %q: expected 0 hits, got %+v", neg, hits)
+		}
+	}
+	if !containsStr(hitTerms(m, "проверь кубернетси и постгрсе"), "Kubernetes") {
+		t.Errorf("5+ rune typo must still match Kubernetes")
+	}
+
+	// 2. Short preposition dictation_split guard ("во всю" must NOT hit 3-char alias "вов")
+	if hits := m.MatchPrompt("система работает во всю мощь", 5); len(hits) != 0 {
+		t.Errorf("dictation_split false positive on 'во всю': got %+v", hits)
+	}
+	// Real splits & phrase joins must still work
+	for _, tc := range [][2]string{
+		{"PostgreSQL", "проверь пост гре базу"},
+		{"Kubernetes", "посмотри кубер нетис"},
+		{"SummaryPhrase", "по факт у всё готово"},
+	} {
+		if got := hitTerms(m, tc[1]); !containsStr(got, tc[0]) {
+			t.Errorf("real dictation_split %q: want %q in %v", tc[1], tc[0], got)
+		}
+	}
+
+	// 3. Strictly end-only stemming prevents differently prefixed verbs from colliding
+	if stems := linguistics.RuStemFromEnd("вылезает"); containsStr(stems, "леза") {
+		t.Errorf("RuStemFromEnd(вылезает) must not strip prefix вы-, got %v", stems)
+	}
+	if stems := linguistics.RuStemFromEnd("накручивает"); containsStr(stems, "кручива") {
+		t.Errorf("RuStemFromEnd(накручивает) must not strip prefix на-, got %v", stems)
+	}
+	for _, neg := range []string{
+		"текст вылезает за край строки",
+		"скрипт выкручивает порог вверх",
+		"воркер выгружает свежие данные",
+	} {
+		if hits := m.MatchPrompt(neg, 5); len(hits) != 0 {
+			t.Errorf("prefixed verb collision on %q: expected 0 hits, got %+v", neg, hits)
+		}
+	}
+	if !containsStr(hitTerms(m, "скрипт накручивает порог вверх"), "OverlapIssue") {
+		t.Errorf("exact prefixed verb 'накручивает' should still match")
+	}
+	if !containsStr(hitTerms(m, "я уже задеплоил сервис"), "Deploy") {
+		t.Errorf("aspect-prefixed loanword verb 'задеплоил' should still match Deploy")
+	}
+
+	// 4. Paths and URLs must not trigger matches (exact or typo), while prose and "ci/cd" still match
+	for _, neg := range []string{
+		"посмотри файл /Users/alice/project/foo.go",
+		"проверь /home/alice/work/bar.py и `C:\\Users\\alice\\app\\main.go`",
+		"открой [notes.md](file:///Users/alice/notes.md)",
+		"проверь https://example.com/alice/docs и https://example.com/alica/spec",
+	} {
+		if hits := m.MatchPrompt(neg, 5); len(hits) != 0 {
+			t.Errorf("path/URL false positive on %q: expected 0 hits, got %+v", neg, hits)
+		}
+	}
+	if !containsStr(hitTerms(m, "проверь alice в конфиге"), "AliceService") {
+		t.Errorf("explicit prose mention of alice should still match")
+	}
+	if !containsStr(hitTerms(m, "почини ci/cd пайплайн"), "CI/CD") {
+		t.Errorf("short slash term 'ci/cd' must remain preserved")
+	}
+
+	// 5. 3-char ASCII alias must still honor explicit `when` guards, while long canonical term fires without `when`
+	mGuard := matcher.New([]lexicon.TermEntry{
+		{Term: "GuardService", Meaning: "Local command safety guard", Aliases: []string{"grd", "guard-service"}, When: []string{"check", "policy", "hook"}},
+	}, []string{"ru", "en"})
+	if hits := mGuard.MatchPrompt("grd match result", 5); len(hits) != 0 {
+		t.Errorf("3-char ASCII alias 'grd' bypassed explicit when guard: got %+v", hits)
+	}
+	if !containsStr(hitTerms(mGuard, "grd check failed"), "GuardService") {
+		t.Errorf("3-char ASCII alias 'grd' should match when context keyword is present")
+	}
+	if !containsStr(hitTerms(mGuard, "guard-service failed"), "GuardService") {
+		t.Errorf("unambiguous long alias 'guard-service' should match even without when keyword")
+	}
+
+	// 6. 4-char aliases (including vowel-ending RU aliases stemming to 3-char roots) must honor explicit `when:` guards
+	mShort4 := matcher.New([]lexicon.TermEntry{
+		{Term: "SoloMode", Meaning: "Single-worker execution mode", Aliases: []string{"соло", "сл", "соло-режим"}, When: []string{"агент", "планировщик"}},
+		{Term: "SoloOnly4", Meaning: "Single-worker mode with 4-char alias only", Aliases: []string{"соло4", "нота", "нота-режим"}, When: []string{"планировщик"}},
+	}, []string{"ru", "en"})
+	for _, neg := range []string{
+		"добавь соли в суп",
+		"посыпь солью салат",
+		"работает в соло",
+		"посмотри ноты для пианино",
+		"возьми эту ноту повыше",
+	} {
+		if hits := mShort4.MatchPrompt(neg, 5); len(hits) != 0 {
+			t.Errorf("4-char alias bypassed explicit when guard on %q: got %+v", neg, hits)
+		}
+	}
+	for _, tc := range [][2]string{
+		{"SoloMode", "включи соло для агента"},
+		{"SoloMode", "добавь соли планировщику"},
+		{"SoloMode", "переключи на соло-режим"},
+		{"SoloOnly4", "проверь ноты в планировщике"},
+		{"SoloOnly4", "включи нота-режим"},
+	} {
+		if got := hitTerms(mShort4, tc[1]); !containsStr(got, tc[0]) {
+			t.Errorf("guarded 4-char/long alias prompt %q: want %q in %v", tc[1], tc[0], got)
 		}
 	}
 }

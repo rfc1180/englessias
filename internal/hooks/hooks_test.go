@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rfc1180/englessias/internal/audit"
 	"github.com/rfc1180/englessias/internal/config"
 	"github.com/rfc1180/englessias/internal/hooks"
 	"github.com/rfc1180/englessias/internal/lexicon"
@@ -638,5 +639,72 @@ func TestRefHintRenderingValidationAndImports(t *testing.T) {
 		if gotRefs[term] != want {
 			t.Errorf("term %q ref = %q, want %q", term, gotRefs[term], want)
 		}
+	}
+}
+
+func TestMetricsAgentAndMatchTriggersInImpact(t *testing.T) {
+	root := setupDemoDir(t)
+	var buf bytes.Buffer
+
+	// 1. Antigravity hook -> agent="antigravity", matches=["докером->Docker(stem)"]
+	if rc := hooks.RunHookStdio("antigravity", strings.NewReader(`{"hookEventName":"PreInvocation","lastUserInput":"<USER_REQUEST>подними контейнер докером</USER_REQUEST>"}`), &buf, root); rc != 0 {
+		t.Fatalf("antigravity hook rc=%d", rc)
+	}
+	// 2. Claude Code wrapped hook (via permission_mode) -> agent="claude"
+	buf.Reset()
+	if rc := hooks.RunHookStdio("wrapped", strings.NewReader(`{"hook_event_name":"UserPromptSubmit","permission_mode":"default","prompt":"подними контейнер докером"}`), &buf, root); rc != 0 {
+		t.Fatalf("claude hook rc=%d", rc)
+	}
+	// 3. Codex wrapped hook (via thread_id) -> agent="codex"
+	buf.Reset()
+	if rc := hooks.RunHookStdio("wrapped", strings.NewReader(`{"hook_event_name":"UserPromptSubmit","thread_id":"thr-1","prompt":"check docker container"}`), &buf, root); rc != 0 {
+		t.Fatalf("codex hook rc=%d", rc)
+	}
+	// 4. Gemini wrapped hook (via BeforeAgent) -> agent="gemini"
+	buf.Reset()
+	if rc := hooks.RunHookStdio("wrapped", strings.NewReader(`{"hook_event_name":"BeforeAgent","prompt":"проверь webhook"}`), &buf, root); rc != 0 {
+		t.Fatalf("gemini hook rc=%d", rc)
+	}
+	// 5. Direct CLI resolve -> agent="resolve"
+	res := hooks.ResolvePrompt("посмотри пше статус", "", 0, root, true)
+	if len(res.Matches) != 1 || res.Matches[0] != "пше->Git(layout)" {
+		t.Fatalf("expected Matches=[пше->Git(layout)], got %v", res.Matches)
+	}
+
+	// Verify metrics.jsonl structure & zero raw prompt leakage
+	raw, err := os.ReadFile(filepath.Join(root, "metrics.jsonl"))
+	if err != nil {
+		t.Fatalf("read metrics.jsonl: %v", err)
+	}
+	metricsText := string(raw)
+	if strings.Contains(metricsText, "подними контейнер") || strings.Contains(metricsText, "посмотри пше статус") {
+		t.Fatalf("raw prompt leaked into metrics.jsonl: %s", metricsText)
+	}
+	if !strings.Contains(metricsText, `"agent":"antigravity"`) || !strings.Contains(metricsText, `"докером-\u003eDocker(stem)"`) && !strings.Contains(metricsText, `"докером->Docker(stem)"`) {
+		t.Fatalf("expected agent and matches in metrics.jsonl: %s", metricsText)
+	}
+
+	// Verify ComputeImpact & FormatImpactMarkdown surface Agents + per-term Triggers
+	imp := audit.ComputeImpact(audit.ImpactOptions{Days: 7, Base: root})
+	if imp.Observed.Agents["antigravity"] != 1 || imp.Observed.Agents["claude"] != 1 ||
+		imp.Observed.Agents["codex"] != 1 || imp.Observed.Agents["gemini"] != 1 || imp.Observed.Agents["resolve"] != 1 {
+		t.Fatalf("unexpected Observed.Agents: %+v", imp.Observed.Agents)
+	}
+	var dockerHit *audit.TermHitCount
+	for i := range imp.Observed.TopHelpedTerms {
+		if imp.Observed.TopHelpedTerms[i].Term == "Docker" {
+			dockerHit = &imp.Observed.TopHelpedTerms[i]
+			break
+		}
+	}
+	if dockerHit == nil || dockerHit.Count != 3 || len(dockerHit.Triggers) < 2 {
+		t.Fatalf("expected Docker count=3 with >=2 triggers, got %+v", dockerHit)
+	}
+	if dockerHit.Triggers[0].Token != "докером" || dockerHit.Triggers[0].MatchType != "stem" || dockerHit.Triggers[0].Count != 2 {
+		t.Fatalf("unexpected top Docker trigger: %+v", dockerHit.Triggers)
+	}
+	md := audit.FormatImpactMarkdown(imp)
+	if !strings.Contains(md, "| Agents |") || !strings.Contains(md, "докером[stem]×2") || !strings.Contains(md, "docker[exact]×1") {
+		t.Fatalf("impact markdown missing agents or triggers:\n%s", md)
 	}
 }

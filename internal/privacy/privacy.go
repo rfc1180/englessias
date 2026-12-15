@@ -10,8 +10,26 @@ import (
 )
 
 type secretRule struct {
-	name string
-	re   *regexp.Regexp
+	name  string
+	re    *regexp.Regexp
+	quick func(string) bool
+}
+
+func hasDigit(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= '0' && s[i] <= '9' {
+			return true
+		}
+	}
+	return false
+}
+
+func containsFoldASCII(s, sub string) bool {
+	if len(sub) > len(s) {
+		return false
+	}
+	// Fast lowercase check for short ASCII markers.
+	return strings.Contains(strings.ToLower(s), sub)
 }
 
 var (
@@ -19,28 +37,31 @@ var (
 		return regexp.MustCompile(`(?i)(?:(?:^|[^\p{L}\p{N}_])(?:не\s+запоминай|не\s+сохраняй|no\s+lexicon)(?:[^\p{L}\p{N}_]|$)|(?:^|[^\p{L}\p{N}_])(?:do\s+not\s+remember|don'?t\s+remember)\s+(?:this|that|it|term|lexicon)(?:[^\p{L}\p{N}_]|$)|^\s*(?:do\s+not\s+remember|don'?t\s+remember)(?:\s*[:!.,]|$))`)
 	})
 	getSecretRules = sync.OnceValue(func() []secretRule {
-		specs := [][2]string{
-			{"email", `\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`},
-			{"stripe_key", `\b(?:sk|rk)_live_[0-9A-Za-z]{16,}\b`},
-			{"openai_or_sk_key", `\bsk-[A-Za-z0-9_-]{16,}\b`},
-			{"github_token", `\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{16,}\b`},
-			{"aws_key", `\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`},
-			{"google_api_key", `\bAIza[0-9A-Za-z_-]{35}\b`},
-			{"slack_token", `\bxox[baprs]-[0-9A-Za-z-]{10,}\b`},
-			{"telegram_bot_token", `\b\d{8,10}:[A-Za-z0-9_-]{35}\b`},
-			{"jwt", `\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`},
-			{"bearer_token", `(?i)\bBearer\s+[A-Za-z0-9._-]{16,}\b`},
-			{"private_key_block", `(?s)-----BEGIN\s+[A-Z0-9 ]*PRIVATE KEY(?:\s+BLOCK)?-----(?:.*?-----END\s+[A-Z0-9 ]*PRIVATE KEY(?:\s+BLOCK)?-----)?`},
-			{"ssh_public_key", `\b(?:ssh-(?:rsa|ed25519|dss)|ecdsa-sha2-nistp\d+)\s+[A-Za-z0-9+/=]{20,}`},
-			{"password_assignment", `(?i)(?:password|passwd|pwd|secret|token|api[_-]?key|пароль|токен)["']?\s*[:=]\s*["']?\S{4,}`},
-			{"phone_number", `(?:\+\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]?\d{3}[\s.-]?\d{2}[\s.-]?\d{2}\b|\(\d{3}\)[\s.-]?\d{3}[\s.-]?\d{2,4}(?:[\s.-]?\d{2})?\b|(?:\d{1,3}[\s.-])?\d{3}[\s.-]\d{3}[\s.-]\d{2}[\s.-]\d{2}\b|(?:\d{1,3}[\s.-])?\d{3}[\s.-]\d{3}[\s.-]\d{4}\b)`},
-			{"card_or_long_id", `\b(?:\d{4}[\s-]){3}\d{4}\b|\b\d{16}\b`},
-			{"tax_id_10_12", `(?i)(?:^|[^\p{L}\p{N}_])(?:инн|inn|ssn)\s*[:#]?\s*\d{9,12}\b`},
-			{"url_with_creds", `[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]*:[^/\s@]+@`},
+		specs := []struct {
+			name, pat string
+			quick     func(string) bool
+		}{
+			{"email", `\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`, func(s string) bool { return strings.IndexByte(s, '@') >= 0 }},
+			{"stripe_key", `\b(?:sk|rk)_live_[0-9A-Za-z]{16,}\b`, func(s string) bool { return strings.Contains(s, "_live_") }},
+			{"openai_or_sk_key", `\bsk-[A-Za-z0-9_-]{16,}\b`, func(s string) bool { return strings.Contains(s, "sk-") }},
+			{"github_token", `\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{16,}\b`, func(s string) bool { return strings.Contains(s, "gh") || strings.Contains(s, "github_pat_") }},
+			{"aws_key", `\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`, func(s string) bool { return strings.Contains(s, "AKIA") || strings.Contains(s, "ASIA") }},
+			{"google_api_key", `\bAIza[0-9A-Za-z_-]{35}\b`, func(s string) bool { return strings.Contains(s, "AIza") }},
+			{"slack_token", `\bxox[baprs]-[0-9A-Za-z-]{10,}\b`, func(s string) bool { return strings.Contains(s, "xox") }},
+			{"telegram_bot_token", `\b\d{8,10}:[A-Za-z0-9_-]{35}\b`, func(s string) bool { return strings.IndexByte(s, ':') >= 0 && hasDigit(s) }},
+			{"jwt", `\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`, func(s string) bool { return strings.Contains(s, "eyJ") }},
+			{"bearer_token", `(?i)\bBearer\s+[A-Za-z0-9._-]{16,}\b`, func(s string) bool { return containsFoldASCII(s, "bearer") }},
+			{"private_key_block", `(?s)-----BEGIN\s+[A-Z0-9 ]*PRIVATE KEY(?:\s+BLOCK)?-----(?:.*?-----END\s+[A-Z0-9 ]*PRIVATE KEY(?:\s+BLOCK)?-----)?`, func(s string) bool { return strings.Contains(s, "PRIVATE KEY") }},
+			{"ssh_public_key", `\b(?:ssh-(?:rsa|ed25519|dss)|ecdsa-sha2-nistp\d+)\s+[A-Za-z0-9+/=]{20,}`, func(s string) bool { return strings.Contains(s, "ssh-") || strings.Contains(s, "ecdsa-sha2-") }},
+			{"password_assignment", `(?i)(?:password|passwd|pwd|secret|token|api[_-]?key|пароль|токен)["']?\s*[:=]\s*["']?\S{4,}`, func(s string) bool { return strings.ContainsAny(s, ":=") }},
+			{"phone_number", `(?:\+\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]?\d{3}[\s.-]?\d{2}[\s.-]?\d{2}\b|\(\d{3}\)[\s.-]?\d{3}[\s.-]?\d{2,4}(?:[\s.-]?\d{2})?\b|(?:\d{1,3}[\s.-])?\d{3}[\s.-]\d{3}[\s.-]\d{2}[\s.-]\d{2}\b|(?:\d{1,3}[\s.-])?\d{3}[\s.-]\d{3}[\s.-]\d{4}\b)`, hasDigit},
+			{"card_or_long_id", `\b(?:\d{4}[\s-]){3}\d{4}\b|\b\d{16}\b`, hasDigit},
+			{"tax_id_10_12", `(?i)(?:^|[^\p{L}\p{N}_])(?:инн|inn|ssn)\s*[:#]?\s*\d{9,12}\b`, hasDigit},
+			{"url_with_creds", `[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]*:[^/\s@]+@`, func(s string) bool { return strings.IndexByte(s, '@') >= 0 && strings.Contains(s, "://") }},
 		}
 		out := make([]secretRule, len(specs))
 		for i, sp := range specs {
-			out[i] = secretRule{sp[0], regexp.MustCompile(sp[1])}
+			out[i] = secretRule{sp.name, regexp.MustCompile(sp.pat), sp.quick}
 		}
 		return out
 	})
@@ -70,6 +91,9 @@ func DetectSensitiveReasons(text string) []string {
 	}
 	var reasons []string
 	for _, rule := range getSecretRules() {
+		if rule.quick != nil && !rule.quick(text) {
+			continue
+		}
 		if rule.name == "phone_number" {
 			for _, loc := range rule.re.FindAllStringIndex(text, -1) {
 				if phoneHasCleanBoundary(text, loc[0]) {
@@ -114,6 +138,9 @@ func RedactSensitive(text string) string {
 	for _, rule := range getSecretRules() {
 		if out == "" {
 			break
+		}
+		if rule.quick != nil && !rule.quick(out) {
+			continue
 		}
 		repl := "<REDACTED:" + rule.name + ">"
 		switch rule.name {

@@ -113,7 +113,7 @@ Built-in dictation replacements look for exact matches and break on the very fir
 | **Spoken English acronyms** | `эс кью эль`, `си эл ай`, `эс эс эйч` | Rebuilds `SQL`, `CLI`, `SSH` straight from voice transcripts |
 | **Wrong keyboard layout (incl. punctuation)** | `пше`, `л8ы`, `{hjv` | Maps layout before tokenization (`git`, `k8s`, `хром`) |
 | **Context-aware homonyms** | `кэш в редисе` vs `кэш наличкой`; `PR` in Git vs PR/marketing | Fires only in matching context; stays silent (`0` tok) on everyday speech |
-| **Typos & spelling variants** | `кубернетси`, `докр`, `веб-хук` / `веб хук` / `вебхук`, `ё`/`е` | Catches 1–2 typos and any hyphen/space variant while shielding common verbs |
+| **Typos & spelling variants** | `кубернетси`, `постгрсе`, `веб-хук` / `веб хук` / `вебхук`, `ё`/`е` | Catches 1–2 typos on 5+ char words and any hyphen/space variant while shielding common verbs and file paths |
 | **Where to look (`--ref`)** | Any project or internal term (`--ref docs/deepseek.md`) | Attaches the file path, folder, or URL so the agent jumps straight there |
 | **Secret protection & opt-out** | API keys, tokens, passwords, emails, phones, `"don't remember"` | Drops secrets before saving; disables the lexicon for the turn on command |
 
@@ -163,15 +163,16 @@ go install github.com/rfc1180/englessias/cmd/englessias@latest
 
 ```bash
 # 1. Initialize starter lexicon and register your transcript paths
+#    Antigravity: "~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl"
 #    Claude Code: "~/.claude/projects/*/*.jsonl"
 #    Codex CLI:   "~/.codex/sessions/*/*/*/*.jsonl"
 #    Gemini CLI:  "~/.gemini/tmp/*/chats/session-*.json"
 englessias init --with-demo --source "~/.claude/projects/*/*.jsonl"
 
-# 2. Measure your real baseline friction on recent chats (read-only; add --html for a local HTML report)
-englessias audit --limit 50 --save-baseline
+# 2. Measure your real baseline friction across agents (read-only; add --html for a local HTML report)
+englessias audit --all-turns --limit 160 --top 25 --save-baseline
 
-# 3. A week later (>= 10 new chats), check observed stats and per-chat before/after delta (add --html for a card)
+# 3. A week later (>= 10 new chats), check observed stats (per-agent + exact match triggers) and before/after delta
 englessias impact --days 7 --html
 ```
 
@@ -181,7 +182,7 @@ englessias impact --days 7 --html
 
 As you audit chats and add your own projects and domain terms (`englessias remember`), `englessias` builds one clean local glossary you own — ready to export anywhere in a single command:
 
-- **Voice dictation, launchers & transcription (`--format vocab-txt`):** feed your project names and domain terms into Wispr Flow, Superwhisper, Whisper / MacWhisper, Raycast / Spotlight, or meeting transcribers so speech-to-text and quick search get them right from the start.
+- **Voice dictation, launchers & transcription (`--format vocab-txt`):** feed your project names and domain terms into Wispr Flow, Superwhisper, Whisper / MacWhisper, Raycast / Spotlight, or meeting transcribers so speech-to-text and quick search get them right from the start. Tag entries with `--kind term|phrase|ref` so `vocab-txt` stays focused on clean vocabulary words without conversational phrases.
 - **Hookless AI agents & prompts (`--format rules-md`):** drop a ready-made Markdown glossary into Cursor (`.cursor/rules/`), Windsurf, Cline, Aider, or `AGENTS.md`.
 - **Open backup & sync (`--format tsv` / `json`):** lossless portable dictionary (with `when:`/`not:` context guards), zero vendor lock-in.
 
@@ -207,6 +208,9 @@ englessias export --format tsv --out lexicon.tsv                  # lossless bac
 <details>
 <summary><strong>Advanced options — not needed to start</strong></summary>
 
+- **Multi-wave full-corpus discovery & incremental scans (`--full`, `--uncovered`, `scan`):** run `englessias audit --full --uncovered --all-turns --json` to uncover residual terms, acronyms, phrases, short utterances, user corrections, and recurring search targets (flagging entries missing `--ref`) across your full history; run `englessias scan --uncovered` (add `--advance` to save `scan_state.json`) for fast incremental updates on new chats only.
+- **Stateless regression gate (`verify`):** check exact/negative/forbidden prompt expectations against your lexicon (`englessias verify tests.tsv`) without mutating metrics or session state.
+- **Typed entries (`--kind term|phrase|ref`):** classify entries in `remember` / `import` / `export` so `vocab-txt` stays crisp for dictation tools while `rules-md` keeps full guidance.
 - **Bulk `import` (files or stdin):** `englessias import lexicon.tsv` (accepts JSON, CSV, TSV, or Markdown tables) or `englessias import - < glossary.md` (UTF-8 from stdin).
 - **Match trace debugger (`--explain`):** `englessias resolve "<prompt>" --explain --no-metrics` (or `--json --explain`) prints exact accepted forms, confidence, and why blocked candidates were rejected (`not_when:<kw>`, `missing_when`).
 - **Standalone local HTML report & redacted Markdown:** `englessias audit --all-turns --html` writes a self-contained offline HTML report (`0600` permissions; add `--redact` before sharing); `englessias audit --markdown --redact` prints a shareable Markdown report with hashed session IDs and zero prompt previews.

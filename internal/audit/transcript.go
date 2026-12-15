@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rfc1180/englessias/internal/config"
 	"github.com/rfc1180/englessias/internal/linguistics"
@@ -63,7 +64,7 @@ type ChatTurn struct {
 }
 
 type transcriptRegexSet struct {
-	shellSearchCmd, jsWebCall, jsLocalExec, hookHint, hookTermLine, memoryLookup, completedAt, userRequest *regexp.Regexp
+	shellSearchCmd, jsWebCall, jsLocalExec, hookHint, hookTermLine, memoryLookup, completedAt, userRequest, autoBracketTag *regexp.Regexp
 }
 
 var (
@@ -79,6 +80,35 @@ var (
 		"<send_user_message_question", "<collaboration_mode>", "<turn_aborted>", "<user_info>",
 		"<user_instructions>", "<skills_instructions>",
 	}
+	automatedPromptExact = linguistics.WordSet("ping pong keepalive healthcheck heartbeat")
+	automatedPromptPrefixes = []string{
+		"<system_message>", "<task-notification>", "<subagent>", "<subagent_",
+		"<background_task>", "<background-task>", "<classifier>",
+		"[message] ", "[subagent]", "[background]", "[automated]", "[classifier]",
+		"keepalive ", "keepalive:", "diagnostic probe", "health check:",
+		"you are a ", "you are an ", "act as a ", "act as an ",
+		"return only json", "return only valid json", "output valid json", "output only json",
+		"respond with only", "reply with only", "reply with one word", "reply with a single",
+		"analyze if this message indicates a new conversation topic",
+		"please write a 5-10 word title",
+		"ответь одной точкой", "ответь ровно одним словом", "ответь только json", "верни только json",
+		"разбей список", "классифицируй",
+		"ты — ", "ты - ", "ты исследователь", "ты редактор", "ты проводишь",
+		"ты эксперт", "ты ассистент", "ты агент", "ты критик", "ты аудитор",
+	}
+	automatedSingleTurnCues = []string{
+		"return only valid json", "return only json", "output valid json", "output only valid json",
+		"reply with one word", "ответь одной точкой", "ответь ровно одним словом",
+	}
+	delegatedBriefCues = []string{
+		"critical constraints", "критические ограничения", "your task is",
+		"do not ask questions", "не задавай вопросов", "you are running as a subagent",
+	}
+	subagentBoolKeys = []string{"isSubagent", "is_subagent", "isBackgroundAgent", "is_background_agent"}
+	subagentIDKeys   = []string{
+		"parent_thread_id", "parentThreadId", "parentConversationId", "parent_conversation_id",
+		"parent_agent_id", "parentAgentId", "subagent_id", "subagentId",
+	}
 	getTranscriptRe = sync.OnceValue(func() transcriptRegexSet {
 		return transcriptRegexSet{
 			shellSearchCmd: regexp.MustCompile(`(?i)(?:^|[;&|"'` + "`" + `({\[,:/\s])(?:rg|grep|egrep|fgrep|ag|fd|find|ack)["']?\s+`),
@@ -89,6 +119,7 @@ var (
 			memoryLookup:   regexp.MustCompile(`(?i)(?:\benglessias\s+(?:resolve|find|lookup)\b|\btranscript\.jsonl\b|\bmemories\b|\bsession[-_.\s]*search\b|\bhistory[-_.\s]*search\b|\bmemory[-_.\s]*(?:search|lookup|find)\b)`),
 			completedAt:    regexp.MustCompile(`Completed At:\s*(\d{4}-\d{2}-\d{2}T[0-9:.+\-Z]+)`),
 			userRequest:    regexp.MustCompile(`(?s)<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>`),
+			autoBracketTag: regexp.MustCompile(`^\[[a-z0-9_.-]*(?:classifier|automation|cron|keepalive|healthcheck|smoke|probe|heartbeat|subagent|background|automated|system|worker|bot)[a-z0-9_.-]*\]`),
 		}
 	})
 )
@@ -166,6 +197,31 @@ func matchGlobSegments(pat, path []string) bool {
 	}
 }
 
+func inferSourceLabel(src config.SourceSpec, idx int) string {
+	if name := strings.TrimSpace(src.Name); name != "" {
+		return name
+	}
+	pat := strings.ToLower(filepath.ToSlash(strings.TrimSpace(src.EffectivePattern())))
+	switch {
+	case strings.Contains(pat, "antigravity-cli/brain") || strings.Contains(pat, "antigravity"):
+		return "antigravity"
+	case strings.Contains(pat, ".codex/sessions") || strings.Contains(pat, "/.codex/"):
+		return "codex"
+	case strings.Contains(pat, ".claude/projects") || strings.Contains(pat, "/.claude/"):
+		return "claude"
+	case strings.Contains(pat, ".gemini/tmp"):
+		return "gemini"
+	case strings.Contains(pat, "opencode"):
+		return "opencode"
+	case strings.Contains(pat, "claude-dev") || strings.Contains(pat, "/cline") || strings.Contains(pat, "roo-cline"):
+		return "cline"
+	case strings.Contains(pat, ".aider") || strings.Contains(pat, "aider"):
+		return "aider"
+	default:
+		return "source" + strconv.Itoa(idx+1)
+	}
+}
+
 // DiscoverChatFiles finds JSONL transcript files strictly from configured or explicit sources.
 func DiscoverChatFiles(sources []config.SourceSpec, limitPerSource int, base string) []ChatFileRef {
 	if sources == nil {
@@ -180,7 +236,7 @@ func DiscoverChatFiles(sources []config.SourceSpec, limitPerSource int, base str
 		if pat == "" {
 			continue
 		}
-		label := cmp.Or(strings.TrimSpace(src.Name), "source"+strconv.Itoa(idx+1))
+		label := inferSourceLabel(src, idx)
 		type dated struct {
 			mtime float64
 			path  string
@@ -196,7 +252,9 @@ func DiscoverChatFiles(sources []config.SourceSpec, limitPerSource int, base str
 				matched = append(matched, dated{float64(info.ModTime().UnixNano()) / 1e9, abs})
 			}
 		}
-		slices.SortFunc(matched, func(a, b dated) int { return cmp.Compare(b.mtime, a.mtime) })
+		slices.SortFunc(matched, func(a, b dated) int {
+			return cmp.Or(cmp.Compare(b.mtime, a.mtime), cmp.Compare(a.path, b.path))
+		})
 		for _, m := range matched[:min(len(matched), limitPerSource)] {
 			found = append(found, ChatFileRef{label, m.path})
 		}
@@ -321,34 +379,100 @@ func extractCmdStr(v any) string {
 	return ""
 }
 
+const maxClassifyScanBytes = 2048
+
+func hasMemoryHint(s string) bool {
+	if s == "" {
+		return false
+	}
+	low := strings.ToLower(s)
+	return strings.Contains(low, "englessias") ||
+		strings.Contains(low, "transcript.jsonl") ||
+		strings.Contains(low, "memor") ||
+		strings.Contains(low, "session") ||
+		strings.Contains(low, "history")
+}
+
 func classifyToolCall(name string, argsObj any) (isLocal, isMem bool, query string) {
 	tname := strings.ToLower(strings.TrimSpace(name))
 	if slices.ContainsFunc(webSearchSubstrs, func(sub string) bool { return strings.Contains(tname, sub) }) {
 		return false, false, ""
 	}
+	isSearchName := searchToolNames[tname] || slices.ContainsFunc(searchNameSubstrs, func(k string) bool { return strings.Contains(tname, k) })
+	isShellName := !isSearchName && (shellToolNames[tname] || strings.Contains(tname, "command") || strings.Contains(tname, "shell"))
+	nameHasMem := hasMemoryHint(tname)
+
 	re, normObj, argsStr := getTranscriptRe(), argsObj, ""
 	switch v := argsObj.(type) {
 	case string:
-		argsStr = v
-		var parsed map[string]any
-		if strings.HasPrefix(strings.TrimSpace(v), "{") && json.Unmarshal([]byte(v), &parsed) == nil && parsed != nil {
-			normObj = parsed
+		if len(v) > maxClassifyScanBytes {
+			argsStr = v[:maxClassifyScanBytes]
+		} else {
+			argsStr = v
+		}
+		if isShellName && strings.HasPrefix(strings.TrimSpace(v), "{") {
+			var parsed map[string]any
+			if json.Unmarshal([]byte(v), &parsed) == nil && parsed != nil {
+				normObj = parsed
+			}
 		}
 	case map[string]any, []any:
-		b, _ := json.Marshal(v)
-		argsStr = string(b)
-	}
-	isJSWeb := func(s string) bool {
-		return (tname == "exec" || tname == "js") && s != "" && re.jsWebCall.MatchString(s) && !re.jsLocalExec.MatchString(s)
-	}
-	if searchToolNames[tname] || slices.ContainsFunc(searchNameSubstrs, func(k string) bool { return strings.Contains(tname, k) }) {
-		isLocal, query = true, argsStr[:min(len(argsStr), maxQueryChars)]
-	} else if shellToolNames[tname] || strings.Contains(tname, "command") || strings.Contains(tname, "shell") {
-		if cmdStr := extractCmdStr(normObj); cmdStr != "" && !isJSWeb(cmdStr) && (re.shellSearchCmd.MatchString(cmdStr) || re.memoryLookup.MatchString(cmdStr)) {
-			isLocal, query = true, cmdStr[:min(len(cmdStr), maxQueryChars)]
+		if isSearchName || nameHasMem {
+			b, _ := json.Marshal(v)
+			if len(b) > maxClassifyScanBytes {
+				b = b[:maxClassifyScanBytes]
+			}
+			argsStr = string(b)
+		} else if isShellName {
+			// Extract shell command directly without marshaling huge unrelated fields.
+			argsStr = extractCmdStr(v)
+			if len(argsStr) > maxClassifyScanBytes {
+				argsStr = argsStr[:maxClassifyScanBytes]
+			}
+		} else if m, ok := v.(map[string]any); ok {
+			// For non-search, non-shell tools (e.g. write_file/edit_file), avoid marshaling massive file contents;
+			// scan only short path/query/command fields for memory-lookup cues.
+			var sb strings.Builder
+			for _, k := range []string{"query", "pattern", "path", "file_path", "target_file", "command", "cmd"} {
+				if s, ok := m[k].(string); ok && s != "" {
+					if len(s) > 512 {
+						s = s[:512]
+					}
+					sb.WriteString(s)
+					sb.WriteByte(' ')
+				}
+			}
+			argsStr = sb.String()
 		}
 	}
-	if !isJSWeb(argsStr) && (re.memoryLookup.MatchString(tname) || re.memoryLookup.MatchString(argsStr)) {
+	isJSWeb := func(s string) bool {
+		if (tname != "exec" && tname != "js") || s == "" || strings.IndexByte(s, '(') < 0 {
+			return false
+		}
+		low := strings.ToLower(s)
+		if !strings.Contains(low, "web") && !strings.Contains(low, "fetch") && !strings.Contains(low, "search") {
+			return false
+		}
+		return re.jsWebCall.MatchString(s) && !re.jsLocalExec.MatchString(s)
+	}
+	if isSearchName {
+		isLocal, query = true, argsStr[:min(len(argsStr), maxQueryChars)]
+	} else if isShellName {
+		cmdStr := extractCmdStr(normObj)
+		if len(cmdStr) > maxClassifyScanBytes {
+			cmdStr = cmdStr[:maxClassifyScanBytes]
+		}
+		if cmdStr != "" && !isJSWeb(cmdStr) {
+			lowCmd := strings.ToLower(cmdStr)
+			maybeShellSearch := strings.Contains(lowCmd, "rg") || strings.Contains(lowCmd, "grep") ||
+				strings.Contains(lowCmd, "find") || strings.Contains(lowCmd, "fd") ||
+				strings.Contains(lowCmd, "ag") || strings.Contains(lowCmd, "ack")
+			if (maybeShellSearch && re.shellSearchCmd.MatchString(cmdStr)) || (hasMemoryHint(cmdStr) && re.memoryLookup.MatchString(cmdStr)) {
+				isLocal, query = true, cmdStr[:min(len(cmdStr), maxQueryChars)]
+			}
+		}
+	}
+	if !isJSWeb(argsStr) && ((nameHasMem && re.memoryLookup.MatchString(tname)) || (hasMemoryHint(argsStr) && re.memoryLookup.MatchString(argsStr))) {
 		isMem, query = true, cmp.Or(query, argsStr[:min(len(argsStr), maxQueryChars)])
 	}
 	return isLocal, isMem, query
@@ -384,19 +508,114 @@ func extractHookTerms(txt string) []string {
 	return terms
 }
 
+func hasSubagentMetadata(m map[string]any) bool {
+	if m == nil {
+		return false
+	}
+	for _, k := range subagentBoolKeys {
+		if b, ok := m[k].(bool); ok && b {
+			return true
+		}
+	}
+	for _, k := range subagentIDKeys {
+		if strings.TrimSpace(asStr(m[k])) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func isSkippedSessionMeta(payload any) bool {
-	switch src := asMap(payload)["source"].(type) {
+	pm := asMap(payload)
+	if pm == nil {
+		return false
+	}
+	if hasSubagentMetadata(pm) {
+		return true
+	}
+	if tsrc := strings.ToLower(strings.TrimSpace(asStr(pm["thread_source"]))); tsrc != "" {
+		if tsrc == "exec" || tsrc == "automation" || tsrc == "agent_created_thread" ||
+			strings.Contains(tsrc, "subagent") || strings.Contains(tsrc, "cron") || strings.Contains(tsrc, "guardian") {
+			return true
+		}
+	}
+	switch src := pm["source"].(type) {
 	case string:
 		low := strings.ToLower(strings.TrimSpace(src))
-		return low == "exec" || low == "codex_exec" || strings.Contains(low, "subagent") || strings.Contains(low, "cron")
+		return low == "exec" || low == "codex_exec" || low == "automation" ||
+			strings.Contains(low, "subagent") || strings.Contains(low, "cron") || strings.Contains(low, "guardian")
 	case map[string]any:
 		for k := range src {
-			if kl := strings.ToLower(k); strings.Contains(kl, "subagent") || strings.Contains(kl, "cron") {
+			if kl := strings.ToLower(k); strings.Contains(kl, "subagent") || strings.Contains(kl, "cron") ||
+				strings.Contains(kl, "guardian") || strings.Contains(kl, "automation") {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func isAutomatedUserPrompt(text string) bool {
+	low := strings.ToLower(strings.TrimSpace(text))
+	if low == "" {
+		return true
+	}
+	if automatedPromptExact[strings.TrimRight(low, ".!?")] {
+		return true
+	}
+	if getTranscriptRe().autoBracketTag.MatchString(low) {
+		return true
+	}
+	for _, pref := range automatedPromptPrefixes {
+		if strings.HasPrefix(low, pref) {
+			return true
+		}
+	}
+	return false
+}
+
+func isAutomatedSingleTurnPrompt(text string) bool {
+	if isAutomatedUserPrompt(text) {
+		return true
+	}
+	low := strings.ToLower(strings.TrimSpace(text))
+	head := low
+	if r := []rune(low); len(r) > 600 {
+		head = string(r[:600])
+	}
+	for _, cue := range automatedSingleTurnCues {
+		if strings.Contains(head, cue) {
+			return true
+		}
+	}
+	if strings.Contains(head, "diagnostic") && strings.Contains(head, "smoke") {
+		return true
+	}
+	if utf8.RuneCountInString(text) > 1500 {
+		for _, cue := range delegatedBriefCues {
+			if strings.Contains(head, cue) || strings.Contains(low, cue) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isAutomatedSession reports whether every user turn (or the sole turn of a 1-turn session)
+// is an automated classifier, health-check ping, or delegated system brief rather than a human prompt.
+func isAutomatedSession(turns []ParsedTurn) bool {
+	if len(turns) == 0 {
+		return false
+	}
+	if len(turns) == 1 {
+		return isAutomatedSingleTurnPrompt(turns[0].UserText)
+	}
+	for _, t := range turns {
+		if !isAutomatedUserPrompt(t.UserText) {
+			return false
+		}
+	}
+	return true
 }
 
 func deriveSessionID(path string) string {
@@ -459,15 +678,27 @@ func parseContent(content any, splitWrappers bool) (text string, wrappers []stri
 
 func extractContentText(content any) string { txt, _, _ := parseContent(content, false); return txt }
 
-// ZstdAvailable reports whether the `zstd` binary is installed on PATH.
-func ZstdAvailable() bool { _, err := exec.LookPath("zstd"); return err == nil }
+func findZstdBinary() string {
+	if p, err := exec.LookPath("zstd"); err == nil && p != "" {
+		return p
+	}
+	for _, cand := range []string{"/opt/homebrew/bin/zstd", "/usr/local/bin/zstd"} {
+		if info, err := os.Stat(cand); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+			return cand
+		}
+	}
+	return ""
+}
+
+// ZstdAvailable reports whether the `zstd` binary is installed on PATH or standard Homebrew paths.
+func ZstdAvailable() bool { return findZstdBinary() != "" }
 
 func openTranscriptReader(path string) (io.Reader, func(), error) {
 	low, noop := strings.ToLower(path), func() {}
 	if strings.HasSuffix(low, ".zst") {
-		zstdPath, err := exec.LookPath("zstd")
-		if err != nil {
-			return nil, noop, err
+		zstdPath := findZstdBinary()
+		if zstdPath == "" {
+			return nil, noop, exec.ErrNotFound
 		}
 		cmd := exec.Command(zstdPath, "-dc", "--", path)
 		stdout, err := cmd.StdoutPipe()
@@ -508,6 +739,7 @@ type chatParser struct {
 	sessionHookSeen                       map[string]bool
 	model                                 string
 	seenRealModel, seenSynthetic          bool
+	skippedAutomated, seenSysMessage      bool
 }
 
 func (p *chatParser) recordModel(raw string) {
@@ -549,7 +781,14 @@ func (p *chatParser) addAsstText(txt string) {
 }
 
 func (p *chatParser) recordHookContext(txt string) {
-	if txt == "" || !getTranscriptRe().hookHint.MatchString(txt) {
+	if txt == "" {
+		return
+	}
+	low := strings.ToLower(txt)
+	if !strings.Contains(low, "englessias") && !strings.Contains(low, "lexicon") {
+		return
+	}
+	if !getTranscriptRe().hookHint.MatchString(txt) {
 		return
 	}
 	snippet := txt[:min(len(txt), 2000)]
@@ -678,6 +917,10 @@ func (p *chatParser) processRecord(obj map[string]any) bool {
 		p.recordHookContext(extractContentText(firstMap(msub, obj)["content"]))
 		return false
 	}
+	if hasSubagentMetadata(obj) || hasSubagentMetadata(pm) {
+		p.skippedAutomated = true
+		return true
+	}
 	ts, hasTS := extractTS(obj)
 	if hasTS && p.firstTS == 0 {
 		p.firstTS = ts
@@ -688,12 +931,18 @@ func (p *chatParser) processRecord(obj map[string]any) bool {
 	p.recordModel(asStr(msub["model"]))
 	switch evType {
 	case "session_meta":
-		return isSkippedSessionMeta(pm)
+		if isSkippedSessionMeta(pm) {
+			p.skippedAutomated = true
+			return true
+		}
+		return false
 	case "turn_context":
 		return false
 	case "event_msg":
 		for _, trig := range []any{obj["turn_trigger"], pm["turn_trigger"], asMap(pm["turn_attribution"])["turn_trigger"]} {
-			if strings.Contains(strings.ToLower(asStr(trig)), "cron") {
+			tl := strings.ToLower(asStr(trig))
+			if strings.Contains(tl, "cron") || strings.Contains(tl, "automation") {
+				p.skippedAutomated = true
 				return true
 			}
 		}
@@ -708,7 +957,14 @@ func (p *chatParser) processRecord(obj map[string]any) bool {
 	re := getTranscriptRe()
 	switch evType {
 	case "SYSTEM_MESSAGE":
-		p.recordHookContext(extractContentText(obj["content"]))
+		sysTxt := extractContentText(obj["content"])
+		p.seenSysMessage = true
+		lowSys := strings.ToLower(sysTxt)
+		if strings.Contains(lowSys, "<subagent_reminder>") || strings.Contains(lowSys, "you are running as a subagent") {
+			p.skippedAutomated = true
+			return true
+		}
+		p.recordHookContext(sysTxt)
 		return false
 	case "USER_INPUT":
 		rawTxt := extractContentText(obj["content"])
@@ -851,18 +1107,90 @@ func (p *chatParser) parseMarkdown(r io.Reader, maxBytes, maxLineBytes int) {
 	flushAsst()
 }
 
+// extractLineTSFast extracts a leading RFC3339 "timestamp":"..." value without full JSON decoding.
+func extractLineTSFast(line string) (float64, bool) {
+	head := line[:min(len(line), 256)]
+	const marker = `"timestamp":"`
+	idx := strings.Index(head, marker)
+	if idx < 0 {
+		return 0, false
+	}
+	rest := head[idx+len(marker):]
+	end := strings.IndexByte(rest, '"')
+	if end <= 0 {
+		return 0, false
+	}
+	return parseISOTS(rest[:end])
+}
+
+// fastHandleCodexLine avoids full map[string]any JSON decoding for massive transcript lines
+// whose payloads are ignored by processRecord (encrypted thought blocks, item_completed, tool outputs, world_state).
+func (p *chatParser) fastHandleCodexLine(line string) bool {
+	head := line[:min(len(line), 256)]
+	if strings.Contains(head, `"subagent"`) || strings.Contains(head, `"parent_thread_id"`) || strings.Contains(head, `"isSubagent"`) || strings.Contains(head, `"isMeta"`) {
+		return false
+	}
+	switch {
+	case strings.Contains(head, `"type":"world_state"`), strings.Contains(head, `"type":"token_usage_record"`):
+		return true
+	case strings.Contains(head, `"type":"turn_context"`):
+		if !strings.Contains(head, `"model"`) && !strings.Contains(line, `"model"`) {
+			return true
+		}
+		return false
+	case strings.Contains(head, `"type":"event_msg"`):
+		if !strings.Contains(head, `"token_count"`) && !strings.Contains(line, `"token_count"`) &&
+			!strings.Contains(line, `"turn_trigger"`) && !strings.Contains(line, `"subagent"`) {
+			return true
+		}
+		return false
+	case strings.Contains(head, `"type":"TOOL_RESULT"`), strings.Contains(head, `"type":"TOOL_OUTPUT"`), strings.Contains(head, `"type":"GENERIC"`):
+		if !strings.Contains(head, `"usage"`) && !strings.Contains(line, "Completed At:") &&
+			!strings.Contains(line[max(0, len(line)-256):], `"usage"`) {
+			ts, hasTS := extractLineTSFast(line)
+			if hasTS && p.firstTS == 0 {
+				p.firstTS = ts
+			}
+			p.addToolRes(ts, hasTS, 0)
+			return true
+		}
+	case strings.Contains(head, `"type":"CHECKPOINT"`), strings.Contains(head, `"type":"ERROR_MESSAGE"`):
+		if !strings.Contains(head, `"usage"`) {
+			return true
+		}
+	case strings.Contains(head, `"type":"response_item"`):
+		if strings.Contains(head, `"encrypted_content"`) && !strings.Contains(head, `"usage"`) {
+			return true
+		}
+		if (strings.Contains(head, `"type":"custom_tool_call_output"`) || strings.Contains(head, `"type":"function_call_output"`)) &&
+			!strings.Contains(head, `"usage"`) && !strings.Contains(line[max(0, len(line)-256):], `"usage"`) {
+			ts, hasTS := extractLineTSFast(line)
+			if hasTS && p.firstTS == 0 {
+				p.firstTS = ts
+			}
+			p.addToolRes(ts, hasTS, 0)
+			return true
+		}
+	}
+	return false
+}
 // ParseChatFile parses a `.jsonl`, `.jsonl.gz`, `.jsonl.zst`, single-document `.json`, or Markdown `.md`
 // transcript read-only up to maxBytes, skipping individual lines > maxLineBytes.
 func ParseChatFile(app, path string, maxBytes, maxLineBytes int) *ChatTurn {
+	chat, _ := parseChatFileWithStatus(app, path, maxBytes, maxLineBytes)
+	return chat
+}
+
+func parseChatFileWithStatus(app, path string, maxBytes, maxLineBytes int) (*ChatTurn, bool) {
 	info, err := os.Stat(path)
 	if err != nil || info.IsDir() || info.Size() == 0 {
-		return nil
+		return nil, false
 	}
 	canon, _ := canonicalPath(path)
 	maxBytes, maxLineBytes = cmp.Or(maxBytes, DefaultMaxBytes), cmp.Or(maxLineBytes, DefaultMaxLineBytes)
 	r, cleanup, err := openTranscriptReader(path)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	defer cleanup()
 
@@ -872,13 +1200,13 @@ func ParseChatFile(app, path string, maxBytes, maxLineBytes int) *ChatTurn {
 		p.parseMarkdown(r, maxBytes, maxLineBytes)
 	case strings.HasSuffix(lowPath, ".json"):
 		if info.Size() > int64(maxBytes) {
-			return nil
+			return nil, false
 		}
 		var doc any
 		dec := json.NewDecoder(io.LimitReader(r, int64(maxBytes)))
 		dec.UseNumber()
 		if dec.Decode(&doc) != nil || doc == nil {
-			return nil
+			return nil, false
 		}
 		var records []any
 		switch v := doc.(type) {
@@ -893,12 +1221,12 @@ func ParseChatFile(app, path string, maxBytes, maxLineBytes int) *ChatTurn {
 				}
 			}
 			if records == nil && p.processRecord(v) {
-				return nil
+				return nil, p.skippedAutomated
 			}
 		}
 		for _, el := range records {
 			if m := asMap(el); m != nil && p.processRecord(m) {
-				return nil
+				return nil, p.skippedAutomated
 			}
 		}
 	default:
@@ -907,17 +1235,27 @@ func ParseChatFile(app, path string, maxBytes, maxLineBytes int) *ChatTurn {
 			if line == "" {
 				return false
 			}
+			if p.fastHandleCodexLine(line) {
+				return false
+			}
 			var obj map[string]any
-			dec := json.NewDecoder(strings.NewReader(line))
-			dec.UseNumber()
-			return dec.Decode(&obj) == nil && obj != nil && p.processRecord(obj)
+			if json.Unmarshal([]byte(line), &obj) != nil || obj == nil {
+				return false
+			}
+			return p.processRecord(obj)
 		})
 		if aborted {
-			return nil
+			return nil, p.skippedAutomated
 		}
 	}
-	if len(p.userMsgs) == 0 || (p.seenSynthetic && !p.seenRealModel && p.toolCalls == 0) {
-		return nil
+	if len(p.userMsgs) == 0 {
+		return nil, p.skippedAutomated || (p.seenSysMessage && p.toolCalls > 0)
+	}
+	if p.seenSynthetic && !p.seenRealModel && p.toolCalls == 0 {
+		return nil, false
+	}
+	if isAutomatedSession(p.turns) {
+		return nil, true
 	}
 	return &ChatTurn{
 		SessionID: deriveSessionID(path), App: app, Path: canon, Model: p.model,
@@ -925,5 +1263,5 @@ func ParseChatFile(app, path string, maxBytes, maxLineBytes int) *ChatTurn {
 		ToolCalls: p.toolCalls, SearchToolCalls: p.searchCalls, SearchQueries: p.searchQueries,
 		ApproxTokens: p.tokensTotal, Mtime: float64(info.ModTime().UnixNano()) / 1e9,
 		FirstTS: p.firstTS, Turns: p.turns, HookInjectedTerms: p.sessionHookTerms,
-	}
+	}, false
 }

@@ -38,9 +38,33 @@ type TermEntry struct {
 	When    []string `json:"when,omitempty"`
 	NotWhen []string `json:"not_when,omitempty"`
 	Ref     string   `json:"ref,omitempty"`
+	Kind    string   `json:"kind,omitempty"`
 	Lang    string   `json:"lang,omitempty"`
 	Notes   string   `json:"notes,omitempty"`
 	Source  string   `json:"source,omitempty"`
+}
+
+// NormalizeKind validates and normalizes an entry kind ("", "term", "phrase", or "ref").
+func NormalizeKind(raw string) (string, error) {
+	k := strings.ToLower(strings.TrimSpace(raw))
+	switch k {
+	case "", "term", "phrase", "ref":
+		return k, nil
+	default:
+		return "", fmt.Errorf("invalid kind %q: use term, phrase, or ref", raw)
+	}
+}
+
+// EffectiveKind returns the canonical kind for an entry, treating empty as "term".
+func EffectiveKind(kind string) string {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "phrase":
+		return "phrase"
+	case "ref":
+		return "ref"
+	default:
+		return "term"
+	}
 }
 
 const maxRefRunes = 240
@@ -183,6 +207,11 @@ func sanitizeEntry(e TermEntry) TermEntry {
 	e.Term, e.Meaning = cleanOneLine(e.Term), cleanOneLine(e.Meaning)
 	e.Aliases, e.When, e.NotWhen = cleanSlice(e.Aliases, false), cleanSlice(e.When, true), cleanSlice(e.NotWhen, true)
 	e.Ref = cleanRef(e.Ref)
+	if k, err := NormalizeKind(e.Kind); err == nil {
+		e.Kind = k
+	} else {
+		e.Kind = ""
+	}
 	e.Lang, e.Notes, e.Source = cleanOneLine(e.Lang), cleanOneLine(e.Notes), cleanOneLine(e.Source)
 	return e
 }
@@ -246,7 +275,11 @@ func upsertInMemory(entries *[]TermEntry, item TermEntry) (TermEntry, error) {
 	if err != nil {
 		return TermEntry{}, err
 	}
-	item.Ref = validRef
+	validKind, err := NormalizeKind(item.Kind)
+	if err != nil {
+		return TermEntry{}, err
+	}
+	item.Ref, item.Kind = validRef, validKind
 	item = sanitizeEntry(item)
 	if item.Term == "" || item.Meaning == "" {
 		return TermEntry{}, errors.New("term and meaning must be non-empty")
@@ -281,6 +314,7 @@ func upsertInMemory(entries *[]TermEntry, item TermEntry) (TermEntry, error) {
 			ex.NotWhen = cleanSlice(append(ex.NotWhen, item.NotWhen...), true)
 		}
 		ex.Ref = cmp.Or(item.Ref, ex.Ref)
+		ex.Kind = cmp.Or(item.Kind, ex.Kind)
 		ex.Lang, ex.Notes = cmp.Or(item.Lang, ex.Lang), cmp.Or(item.Notes, ex.Notes)
 		return *ex, nil
 	}
@@ -295,12 +329,13 @@ type RememberOptions struct {
 	When    []string
 	NotWhen []string
 	Ref     string
+	Kind    string
 	Lang    string
 	Notes   string
 	Source  string
 }
 
-// RememberWithOptions adds or updates a term entry with optional aliases, context guards, and ref pointer.
+// RememberWithOptions adds or updates a term entry with optional aliases, context guards, kind, and ref pointer.
 func RememberWithOptions(term, meaning string, opts RememberOptions, base string) (TermEntry, error) {
 	var saved TermEntry
 	err := withLockedLexicon(base, func(entries *[]TermEntry) (bool, error) {
@@ -308,7 +343,7 @@ func RememberWithOptions(term, meaning string, opts RememberOptions, base string
 		saved, err = upsertInMemory(entries, TermEntry{
 			Term: term, Meaning: meaning,
 			Aliases: opts.Aliases, When: opts.When, NotWhen: opts.NotWhen,
-			Ref: opts.Ref, Lang: opts.Lang, Notes: opts.Notes, Source: opts.Source,
+			Ref: opts.Ref, Kind: opts.Kind, Lang: opts.Lang, Notes: opts.Notes, Source: opts.Source,
 		})
 		return err == nil, err
 	})
@@ -357,16 +392,17 @@ var (
 	headerWhenWords    = linguistics.WordSet("when only_when include")
 	headerNotWhenWords = linguistics.WordSet("not_when not-when not notwhen exclude")
 	headerRefWords     = linguistics.WordSet("ref path doc file ссылка файл путь")
+	headerKindWords    = linguistics.WordSet("kind type category вид тип категория")
 	headerNotesWords   = linguistics.WordSet("notes note примечание")
 	headerLangWords    = linguistics.WordSet("lang language язык")
 )
 
 type colMap struct {
-	term, aliases, meaning, context, when, notWhen, ref, notes, lang int
+	term, aliases, meaning, context, when, notWhen, ref, kind, notes, lang int
 }
 
 func parseHeaderMap(cols []string) (colMap, bool) {
-	cm := colMap{term: -1, aliases: -1, meaning: -1, context: -1, when: -1, notWhen: -1, ref: -1, notes: -1, lang: -1}
+	cm := colMap{term: -1, aliases: -1, meaning: -1, context: -1, when: -1, notWhen: -1, ref: -1, kind: -1, notes: -1, lang: -1}
 	for i, raw := range cols {
 		h := strings.ToLower(strings.TrimSpace(raw))
 		if i == 0 {
@@ -387,6 +423,8 @@ func parseHeaderMap(cols []string) (colMap, bool) {
 			cm.notWhen = i
 		case headerRefWords[h] && cm.ref < 0:
 			cm.ref = i
+		case headerKindWords[h] && cm.kind < 0:
+			cm.kind = i
 		case headerNotesWords[h] && cm.notes < 0:
 			cm.notes = i
 		case headerLangWords[h] && cm.lang < 0:
@@ -427,7 +465,7 @@ func entryFromColumns(cols []string, cmap *colMap, source string) (TermEntry, bo
 		}
 		return ""
 	}
-	var term, meaning, aliasesRaw, ctxRaw, whenRaw, notWhenRaw, refRaw, notesRaw, langRaw string
+	var term, meaning, aliasesRaw, ctxRaw, whenRaw, notWhenRaw, refRaw, kindRaw, notesRaw, langRaw string
 	switch {
 	case len(cols) == 2:
 		term, meaning = strings.TrimSpace(cols[0]), strings.TrimSpace(cols[1])
@@ -435,8 +473,8 @@ func entryFromColumns(cols []string, cmap *colMap, source string) (TermEntry, bo
 		term, meaning = getCol(cmap.term), getCol(cmap.meaning)
 		aliasesRaw, ctxRaw = getCol(cmap.aliases), getCol(cmap.context)
 		whenRaw, notWhenRaw = getCol(cmap.when), getCol(cmap.notWhen)
-		refRaw, notesRaw, langRaw = getCol(cmap.ref), getCol(cmap.notes), getCol(cmap.lang)
-		if cmap.ref < 0 && len(cols) >= 5 && cmap.notes != 4 && cmap.lang != 4 && cmap.notWhen != 4 && cmap.when != 4 {
+		refRaw, kindRaw, notesRaw, langRaw = getCol(cmap.ref), getCol(cmap.kind), getCol(cmap.notes), getCol(cmap.lang)
+		if cmap.ref < 0 && len(cols) >= 5 && cmap.kind != 4 && cmap.notes != 4 && cmap.lang != 4 && cmap.notWhen != 4 && cmap.when != 4 {
 			refRaw = getCol(4)
 		}
 	default:
@@ -485,7 +523,7 @@ func entryFromColumns(cols []string, cmap *colMap, source string) (TermEntry, bo
 	}
 	return sanitizeEntry(TermEntry{
 		Term: term, Meaning: meaning, Aliases: aliases, When: when, NotWhen: notWhen,
-		Ref: trimBackticks(refRaw), Notes: notesRaw, Lang: langRaw, Source: source,
+		Ref: trimBackticks(refRaw), Kind: trimBackticks(kindRaw), Notes: notesRaw, Lang: langRaw, Source: source,
 	}), true
 }
 
@@ -568,6 +606,7 @@ func ParseJSON(text, defaultSource string) ([]TermEntry, error) {
 		Path string   `json:"path"`
 		Doc  string   `json:"doc"`
 		File string   `json:"file"`
+		Type string   `json:"type"`
 	}
 	var rawItems []rawEntry
 	switch trimmed[0] {
@@ -592,6 +631,7 @@ func ParseJSON(text, defaultSource string) ([]TermEntry, error) {
 	for _, r := range rawItems {
 		e := r.TermEntry
 		e.Ref = cmp.Or(e.Ref, r.Path, r.Doc, r.File)
+		e.Kind = cmp.Or(e.Kind, r.Type)
 		e.Source, e.NotWhen = cmp.Or(e.Source, defaultSource), append(e.NotWhen, r.Not...)
 		if e = sanitizeEntry(e); e.Term != "" && e.Meaning != "" {
 			out = append(out, e)
@@ -674,6 +714,24 @@ func ImportReader(r io.Reader, ext, base, source string) (int, error) {
 	return ImportText(string(raw), ext, base, source)
 }
 
+// ParseFile reads and parses a JSON, CSV, or TSV/pipe/Markdown lexicon file read-only without saving.
+func ParseFile(filePath string) ([]TermEntry, error) {
+	raw, err := os.ReadFile(filePath)
+	if err != nil {
+		return nil, err
+	}
+	text := strings.TrimPrefix(string(raw), "\uFEFF")
+	ext := filepath.Ext(filePath)
+	trimmed := strings.TrimLeftFunc(text, unicode.IsSpace)
+	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") || strings.EqualFold(ext, ".json") {
+		return ParseJSON(text, "file")
+	}
+	if strings.EqualFold(ext, ".csv") || (ext == "" && looksLikeCSV(trimmed)) {
+		return ParseCSV(text, "file")
+	}
+	return ParseTSV(text, "file"), nil
+}
+
 // ImportFile auto-detects JSON, CSV, or TSV/pipe/Markdown file and imports into lexicon.json.
 func ImportFile(filePath, base, source string) (int, error) {
 	raw, err := os.ReadFile(filePath)
@@ -695,14 +753,57 @@ func joinCells(items []string, sep string) string {
 	return strings.Join(out, sep)
 }
 
+// ExportOptions configures ExportWithOptions.
+type ExportOptions struct {
+	Format     string
+	OutputPath string
+	Base       string
+	Kind       string // "" (format default), "all", "term", "phrase", or "ref"
+}
+
 // Export renders lexicon entries as json, lossless tsv (with when:/not:), vocab-txt, or rules-md.
 func Export(format, outputPath, base string) (string, error) {
-	entries, err := Load(base, true)
+	return ExportWithOptions(ExportOptions{Format: format, OutputPath: outputPath, Base: base})
+}
+
+func filterEntriesByKind(entries []TermEntry, format, kindFilter string) ([]TermEntry, error) {
+	kf := strings.ToLower(strings.TrimSpace(kindFilter))
+	switch kf {
+	case "", "all", "term", "phrase", "ref":
+	default:
+		return nil, fmt.Errorf("invalid kind filter %q: use term, phrase, ref, or all", kindFilter)
+	}
+	if kf == "all" || (kf == "" && format != "vocab-txt") {
+		return entries, nil
+	}
+	out := make([]TermEntry, 0, len(entries))
+	for _, e := range entries {
+		ek := EffectiveKind(e.Kind)
+		if kf == "" {
+			// Default vocab-txt excludes conversational phrases so they never pollute dictation vocabularies.
+			if ek == "term" || ek == "ref" {
+				out = append(out, e)
+			}
+		} else if ek == kf {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+// ExportWithOptions renders lexicon entries with optional Kind filtering.
+func ExportWithOptions(opts ExportOptions) (string, error) {
+	entries, err := Load(opts.Base, true)
+	if err != nil {
+		return "", err
+	}
+	format := strings.ToLower(strings.TrimSpace(opts.Format))
+	entries, err = filterEntriesByKind(entries, format, opts.Kind)
 	if err != nil {
 		return "", err
 	}
 	var content string
-	switch strings.ToLower(strings.TrimSpace(format)) {
+	switch format {
 	case "json":
 		for i := range entries {
 			if entries[i].Source == "manual" {
@@ -715,16 +816,21 @@ func Export(format, outputPath, base string) (string, error) {
 		}
 		content = string(data) + "\n"
 	case "tsv":
-		hasRef := false
+		hasRef, hasKind := false, false
 		for _, e := range entries {
 			if e.Ref != "" {
 				hasRef = true
-				break
+			}
+			if e.Kind != "" {
+				hasKind = true
 			}
 		}
 		header := "# Term\taliases\tMeaning\tcontext"
 		if hasRef {
 			header += "\tref"
+		}
+		if hasKind {
+			header += "\tkind"
 		}
 		lines := []string{header}
 		for _, e := range entries {
@@ -736,9 +842,16 @@ func Export(format, outputPath, base string) (string, error) {
 				meta = append(meta, "not:"+joinCells(e.NotWhen, ","))
 			}
 			row := tsvCell(e.Term) + "\t" + joinCells(e.Aliases, ", ") + "\t" + tsvCell(e.Meaning)
-			if e.Ref != "" {
+			switch {
+			case hasKind:
+				row += "\t" + strings.Join(meta, ";")
+				if hasRef {
+					row += "\t" + tsvCell(e.Ref)
+				}
+				row += "\t" + tsvCell(e.Kind)
+			case e.Ref != "":
 				row += "\t" + strings.Join(meta, ";") + "\t" + tsvCell(e.Ref)
-			} else if len(meta) > 0 {
+			case len(meta) > 0:
 				row += "\t" + strings.Join(meta, ";")
 			}
 			lines = append(lines, row)
@@ -758,12 +871,15 @@ func Export(format, outputPath, base string) (string, error) {
 	case "rules-md":
 		lines := []string{"# User Term Glossary (englessias)", ""}
 		for _, e := range entries {
-			al, ref, ctx := "", "", ""
+			al, ref, kindTag, ctx := "", "", "", ""
 			if len(e.Aliases) > 0 {
 				al = " (`" + strings.Join(e.Aliases, "`, `") + "`)"
 			}
 			if e.Ref != "" {
 				ref = " (`" + e.Ref + "`)"
+			}
+			if e.Kind != "" && e.Kind != "term" {
+				kindTag = " [" + e.Kind + "]"
 			}
 			var guards []string
 			if len(e.When) > 0 {
@@ -775,13 +891,13 @@ func Export(format, outputPath, base string) (string, error) {
 			if len(guards) > 0 {
 				ctx = " *(" + strings.Join(guards, "; ") + ")*"
 			}
-			lines = append(lines, "- **"+e.Term+"**"+al+" — "+e.Meaning+ref+ctx)
+			lines = append(lines, "- **"+e.Term+"**"+al+kindTag+" — "+e.Meaning+ref+ctx)
 		}
 		content = strings.Join(lines, "\n") + "\n"
 	default:
-		return "", fmt.Errorf("unsupported export format: %s. Use json, tsv, vocab-txt, or rules-md", format)
+		return "", fmt.Errorf("unsupported export format: %s. Use json, tsv, vocab-txt, or rules-md", opts.Format)
 	}
-	if outPath := config.ExpandHome(strings.TrimSpace(outputPath)); outPath != "" {
+	if outPath := config.ExpandHome(strings.TrimSpace(opts.OutputPath)); outPath != "" {
 		if err := config.AtomicWriteFile(outPath, []byte(content), 0o600); err != nil {
 			return "", err
 		}

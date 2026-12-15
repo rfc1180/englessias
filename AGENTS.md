@@ -4,13 +4,13 @@
 `englessias` is a single zero-dependency Go 1.22+ binary that acts as an offline pre-prompt linguistic layer, resolving multilingual, mixed-language, inflected, wrong-layout, and voice-dictated terms for AI coding agents before the main model starts thinking.
 
 ## Architecture & File Map
-- `cmd/englessias/main.go` — standalone CLI entrypoint (`init`, `resolve`, `hook`, `remember`, `forget`, `lexicon`, `export`, `import`, `audit`, `impact`, `doctor`, `status`).
+- `cmd/englessias/main.go` — standalone CLI entrypoint (`init`, `resolve`, `hook`, `remember`, `forget`, `lexicon`, `export`, `import`, `audit`, `scan`, `verify`, `impact`, `doctor`, `status`).
 - `internal/config/` — `~/.englessias` config persistence, `$VAR`/`${VAR}`/`%VAR%`/`~` path expansion, atomic writes (`0600`), and advisory file locking.
-- `internal/lexicon/` — personal lexicon persistence (`lexicon.json`), embedded starter pack (`demo_lexicon.tsv`), JSON/CSV/TSV/Markdown/stdin import, exports (`json`, `tsv`, `vocab-txt`, `rules-md`), and opt-in chat memory commands.
-- `internal/linguistics/` — Unicode NFC normalization, pluggable `LanguagePack` (`ru` + `en` included; derivational adjectives, diminutives, `IsRuSuffix`), cross-script phonetic skeletons, bounded Damerau-Levenshtein, and wrong-keyboard layout converter (`QWERTY ↔ ЙЦУКЕН`).
+- `internal/lexicon/` — personal lexicon persistence (`lexicon.json`) with optional entry `kind` (`term`, `phrase`, `ref`), embedded starter pack (`demo_lexicon.tsv`), JSON/CSV/TSV/Markdown/stdin import, kind-filtered exports (`json`, `tsv`, `vocab-txt`, `rules-md`), and opt-in chat memory commands.
+- `internal/linguistics/` — Unicode NFC normalization, pluggable `LanguagePack` (`ru` + `en` included; strictly end-only `StemFromEnd`, query-only `RuAspectVerbStems`, derivational adjectives, diminutives, `IsRuSuffix`), cross-script phonetic skeletons, bounded Damerau-Levenshtein, and wrong-keyboard layout converter (`QWERTY ↔ ЙЦУКЕН`).
 - `internal/matcher/` — Stage-1 offline matcher implementing linguistic resolution, zero-reflection binary index cache (`matcher.cache`), mixed-script tokens, spoken English acronyms, `--explain` match traces, and URL/path stripping (Unix + Windows).
-- `internal/hooks/` — fail-open stdin/stdout JSON hook runtime (`--format standard|wrapped|antigravity|auto`), session receipt deduplication, and bounded `metrics.jsonl` telemetry.
-- `internal/audit/` — read-only multi-format transcript parser (`.jsonl`, `.jsonl.zst`, `.json`, `.md`), strict term-friction measurement, offline HTML dashboard (`--html`), Markdown report (`--markdown --redact`), before/after `impact`, and `doctor` diagnostics.
+- `internal/hooks/` — fail-open stdin/stdout JSON hook runtime (`--format standard|wrapped|antigravity|auto`), stateless verification resolver (`ResolvePromptStateless`), session receipt deduplication, and bounded `metrics.jsonl` telemetry (with `agent` and emitted `token->Term(type)` triggers).
+- `internal/audit/` — read-only parallel multi-format transcript parser (`.jsonl`, `.jsonl.zst`, `.json`, `.md`), automated/subagent session filtering, fair per-source round-robin sampling, full-corpus (`--full` / `--limit 0`), residual gap filtering (`--uncovered` + `coverage_stats`), checkpointed incremental `scan` (`scan_state.json`), 6 orthogonal discovery layers (`top_recurring_terms`, `top_recurring_acronyms`, `top_recurring_phrases`, `top_short_utterances`, `detected_corrections`, `recurring_search_targets`), offline HTML dashboard (`--html`), Markdown report (`--markdown --redact`), before/after `impact`, and `doctor` diagnostics.
 - `internal/privacy/` — PII/secret detector, redactor, and opt-out parser.
 
 ## Hard Invariants (Must Preserve on Every Change)

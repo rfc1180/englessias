@@ -2,6 +2,22 @@
 
 All notable changes to `englessias` are documented here.
 
+## [Unreleased]
+
+### Added
+- **Multi-Wave Pyramid Discovery (`audit --full`, `--uncovered`, `scan`):**
+  - Added full-corpus scanning (`--full` / `--limit 0`), residual gap filtering (`--uncovered` + `coverage_stats`), and checkpointed incremental `englessias scan` (`scan_state.json`, read-only by default, `--advance` / `--save-checkpoint` to persist).
+  - Expanded discovery to 6 orthogonal streams: `top_recurring_terms`, `top_recurring_acronyms`, `top_recurring_phrases`, `top_short_utterances`, `detected_corrections`, and `recurring_search_targets` (with `needs_ref` / `[needs --ref]` flagging known terms lacking a `--ref` pointer).
+  - Filtered `"preposition + already-covered-term"` 2-grams under `--uncovered` to keep residual phrase discovery clean.
+- **Stateless verification gate (`verify`):**
+  - Added `englessias verify` for zero-side-effect positive, negative (`-`), and forbidden (`!Term`) regression checks against the active lexicon.
+- **Typed entries (`--kind term|phrase|ref`) & clean `vocab-txt` export:**
+  - Added optional `kind` classification on lexicon entries (`remember`, `list`, `import`, `export`) so `--format vocab-txt` exports clean vocabulary/dictation terms while `--format rules-md` retains full structured hints.
+
+### Fixed
+- **Short (`<= 4`-rune) alias `when:` guard enforcement (`internal/matcher`):**
+  - Enforced explicit `when:` context guards consistently across all `<= 4`-rune aliases (including 4-char Russian vowel-ending aliases stemming to 3-char roots), preventing guarded short aliases from bypassing `when:` while keeping unambiguous long aliases unaffected; bumped binary cache format to v5.
+
 ## [0.4.1] - 2026-12-14
 
 ### Added

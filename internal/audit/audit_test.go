@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rfc1180/englessias/internal/audit"
 	"github.com/rfc1180/englessias/internal/config"
@@ -677,5 +678,452 @@ func TestGzipTranscriptWrappersSyntheticModelsAndHomePathStripping(t *testing.T)
 	if repRealAlice.ChatsWithTermFriction != 1 || len(repRealAlice.TopFrictionSessions) != 1 ||
 		len(repRealAlice.TopFrictionSessions[0].HuntedTerms) != 1 || repRealAlice.TopFrictionSessions[0].HuntedTerms[0] != "alice" {
 		t.Fatalf("explicit search for alice should still be flagged, got %+v", repRealAlice)
+	}
+}
+
+func TestMultiSourceRoundRobinInferredLabelsAndAutomatedFiltering(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "data")
+	now := time.Now()
+
+	// Source 1: Antigravity-shaped path (6 valid + 4 automated classifier/subagent sessions, newer mtime)
+	agRoot := filepath.Join(dir, ".gemini", "antigravity-cli", "brain")
+	for i := 0; i < 6; i++ {
+		p := filepath.Join(agRoot, "conv-valid-"+string(rune('a'+i)), ".system_generated", "logs", "transcript.jsonl")
+		writeJSONL(t, p,
+			map[string]any{"type": "USER_INPUT", "timestamp": "2026-12-14T10:00:00Z", "content": "<USER_REQUEST>почему падает докер на порту?</USER_REQUEST>"},
+			map[string]any{"type": "PLANNER_RESPONSE", "timestamp": "2026-12-14T10:00:02Z", "content": "Проверяю контейнер."},
+		)
+		mt := now.Add(-time.Duration(i) * time.Minute)
+		_ = os.Chtimes(p, mt, mt)
+	}
+	autoPrompts := []string{
+		"[work-classifier]\nРазбей список активных задач на группы.",
+		"You are a prompt classifier. Return only JSON.",
+		"keepalive",
+		"Ответь ровно одним словом: ok",
+	}
+	for i, ap := range autoPrompts {
+		p := filepath.Join(agRoot, "conv-auto-"+string(rune('a'+i)), ".system_generated", "logs", "transcript.jsonl")
+		writeJSONL(t, p,
+			map[string]any{"type": "USER_INPUT", "timestamp": "2026-12-14T11:00:00Z", "content": "<USER_REQUEST>" + ap + "</USER_REQUEST>"},
+			map[string]any{"type": "PLANNER_RESPONSE", "timestamp": "2026-12-14T11:00:01Z", "content": "{}"},
+		)
+		// Newer mtime than valid sessions to verify automated sessions do not burn the limit.
+		mt := now.Add(time.Duration(i+1) * time.Minute)
+		_ = os.Chtimes(p, mt, mt)
+	}
+
+	// Source 2: Codex-shaped path (6 valid + 3 exec/guardian_review/automation sessions, older mtime)
+	cxRoot := filepath.Join(dir, ".codex", "sessions", "2026", "12", "14")
+	for i := 0; i < 6; i++ {
+		p := filepath.Join(cxRoot, "rollout-valid-"+string(rune('a'+i))+".jsonl")
+		writeJSONL(t, p,
+			map[string]any{"type": "session_meta", "payload": map[string]any{"source": "vscode", "thread_source": "user"}},
+			map[string]any{"type": "response_item", "timestamp": "2026-12-13T09:00:00Z", "payload": map[string]any{"type": "message", "role": "user", "content": "fix the broken webhook test"}},
+			map[string]any{"type": "response_item", "timestamp": "2026-12-13T09:00:03Z", "payload": map[string]any{"type": "message", "role": "assistant", "content": "Fixed."}},
+		)
+		mt := now.Add(-time.Duration(100+i) * time.Minute)
+		_ = os.Chtimes(p, mt, mt)
+	}
+	for i, tsrc := range []string{"guardian_review", "automation", "agent_created_thread"} {
+		p := filepath.Join(cxRoot, "rollout-skip-"+string(rune('a'+i))+".jsonl")
+		writeJSONL(t, p,
+			map[string]any{"type": "session_meta", "payload": map[string]any{"source": "vscode", "thread_source": tsrc}},
+			map[string]any{"type": "response_item", "payload": map[string]any{"type": "message", "role": "user", "content": "automated job payload"}},
+		)
+		mt := now.Add(-time.Duration(50+i) * time.Minute)
+		_ = os.Chtimes(p, mt, mt)
+	}
+
+	// Source 3: Claude-shaped path with 0 valid sessions (only synthetic stub)
+	clRoot := filepath.Join(dir, ".claude", "projects", "demo")
+	clStub := filepath.Join(clRoot, "stub.jsonl")
+	writeJSONL(t, clStub,
+		map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": "ping"}},
+		map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "model": "<synthetic>", "content": "expired"}},
+	)
+
+	sources := []config.SourceSpec{
+		{Glob: filepath.Join(agRoot, "*", ".system_generated", "logs", "transcript.jsonl")},
+		{Glob: filepath.Join(cxRoot, "*.jsonl")},
+		{Glob: filepath.Join(clRoot, "*.jsonl")},
+	}
+	rep := audit.RunAudit(audit.AuditOptions{Limit: 8, Base: root, Sources: sources})
+	if rep.SessionsScanned != 8 {
+		t.Fatalf("expected 8 valid sessions scanned, got %d (%+v)", rep.SessionsScanned, rep.Sources)
+	}
+	if rep.Sources["antigravity"] != 4 || rep.Sources["codex"] != 4 {
+		t.Fatalf("expected fair 4/4 round-robin split between antigravity and codex, got %+v", rep.Sources)
+	}
+	if rep.SkippedAutomatedSessions < 7 {
+		t.Fatalf("expected >=7 skipped automated/guardian sessions, got %d", rep.SkippedAutomatedSessions)
+	}
+
+	// Verify human 1-turn questions are preserved while delegated subagent / role prompts are skipped
+	humanOne := filepath.Join(dir, "human_one.jsonl")
+	writeJSONL(t, humanOne, map[string]any{"type": "USER_INPUT", "content": "<USER_REQUEST>почему падает докер?</USER_REQUEST>"})
+	if audit.ParseChatFile("antigravity", humanOne, 0, 0) == nil {
+		t.Fatalf("normal 1-turn human question must not be filtered as automated")
+	}
+	delegated := filepath.Join(dir, "delegated.jsonl")
+	writeJSONL(t, delegated,
+		map[string]any{"type": "SYSTEM_MESSAGE", "content": "<subagent_reminder>You are running as a subagent</subagent_reminder>"},
+		map[string]any{"type": "USER_INPUT", "content": "<USER_REQUEST>Ты исследователь, разбери логи</USER_REQUEST>"},
+	)
+	if audit.ParseChatFile("antigravity", delegated, 0, 0) != nil {
+		t.Fatalf("delegated subagent session must be filtered out")
+	}
+}
+
+func TestTermRankingCapFallbackClusteringAndExamples(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "data")
+	var files []audit.ChatFileRef
+
+	// 1. One long unattributed memory-lookup session full of ordinary Russian words -> must NOT pollute top terms
+	noiseFile := filepath.Join(dir, "noise.jsonl")
+	writeJSONL(t, noiseFile,
+		map[string]any{"role": "user", "timestamp": "2026-12-10T10:00:00Z", "content": "физика математика наука энергия материя пространство закон закономерность описание сессия кэш словарь приватный остальное прогресс фундамент /Users/alice/scratch/test.go"},
+		map[string]any{"role": "assistant", "timestamp": "2026-12-10T10:00:40Z", "content": []any{
+			map[string]any{"type": "tool_use", "name": "run_command", "input": map[string]any{"cmd": "memory-search 'notes'"}},
+		}},
+	)
+	files = append(files, audit.ChatFileRef{App: "codex", Path: noiseFile})
+
+	// 2. One single hung session (600s -> capped <=90s) hunting a one-off term "singlehung"
+	hungFile := filepath.Join(dir, "hung.jsonl")
+	writeJSONL(t, hungFile,
+		map[string]any{"role": "user", "timestamp": "2026-12-10T11:00:00Z", "content": "проверь singlehung сервис"},
+		map[string]any{"role": "assistant", "timestamp": "2026-12-10T11:10:00Z", "content": []any{
+			map[string]any{"type": "tool_use", "name": "grep", "input": map[string]any{"pattern": "singlehung"}},
+		}},
+	)
+	files = append(files, audit.ChatFileRef{App: "codex", Path: hungFile})
+
+	// 3. Three sessions with inflected Russian variants (фоксбот, фоксбота, фоксботом) + email redaction check
+	foxPrompts := []string{
+		"проверь фоксбот конфиг для alice@example.com",
+		"посмотри логи фоксбота на стенде",
+		"перезапусти воркер фоксботом срочно",
+	}
+	for i, pr := range foxPrompts {
+		p := filepath.Join(dir, "fox-"+string(rune('a'+i))+".jsonl")
+		writeJSONL(t, p,
+			map[string]any{"role": "user", "timestamp": "2026-12-11T10:00:00Z", "content": pr},
+			map[string]any{"role": "assistant", "timestamp": "2026-12-11T10:00:05Z", "content": []any{
+				map[string]any{"type": "tool_use", "name": "grep", "input": map[string]any{"pattern": "foxbot"}},
+			}},
+		)
+		files = append(files, audit.ChatFileRef{App: "antigravity", Path: p})
+	}
+
+	// 4. Two sessions with cross-script RU+EN duplicates (антигравити + antigravity, инглесиас + englessias)
+	crossPrompts := []struct {
+		prompt string
+		query  string
+	}{
+		{"проверь хуки в антигравити и инглесиас", "antigravity"},
+		{"update antigravity hook for englessias", "englessias"},
+	}
+	for i, cp := range crossPrompts {
+		p := filepath.Join(dir, "cross-"+string(rune('a'+i))+".jsonl")
+		writeJSONL(t, p,
+			map[string]any{"role": "user", "timestamp": "2026-12-12T10:00:00Z", "content": cp.prompt},
+			map[string]any{"role": "assistant", "timestamp": "2026-12-12T10:00:06Z", "content": []any{
+				map[string]any{"type": "tool_use", "name": "grep", "input": map[string]any{"pattern": cp.query}},
+			}},
+		)
+		files = append(files, audit.ChatFileRef{App: "codex", Path: p})
+	}
+
+	rep := audit.RunAudit(audit.AuditOptions{Limit: 20, TopSessions: 25, Base: root, ChatFiles: files})
+	if len(rep.TopRecurringTerms) == 0 {
+		t.Fatalf("expected non-empty TopRecurringTerms")
+	}
+
+	// Ordinary words from unattributed session and home username must not appear
+	byTerm := make(map[string]audit.RecurringTermRecord)
+	for _, rt := range rep.TopRecurringTerms {
+		byTerm[rt.Term] = rt
+		for _, bad := range []string{"физика", "математика", "энергия", "сессия", "кэш", "словарь", "приватный", "alice"} {
+			if rt.Term == bad {
+				t.Errorf("ordinary/path word %q leaked into TopRecurringTerms: %+v", bad, rt)
+			}
+		}
+	}
+
+	// Clustered фоксбот/фоксбота/фоксботом must be #1 above single-session hung term!
+	top0 := rep.TopRecurringTerms[0]
+	if top0.Term != "фоксбот" || top0.Sessions != 3 || top0.PainSessions != 3 {
+		t.Fatalf("expected clustered фоксбот (3/3) first ahead of 1-session hung term, got %+v (all=%+v)", top0, rep.TopRecurringTerms)
+	}
+	if len(top0.Variants) < 2 {
+		t.Errorf("expected inflected variants merged into фоксбот cluster, got %+v", top0)
+	}
+	if len(top0.Examples) == 0 {
+		t.Errorf("expected context examples populated when Redact=false")
+	}
+	for _, ex := range top0.Examples {
+		if strings.Contains(ex, "alice@example.com") {
+			t.Errorf("email leaked into example snippet: %q", ex)
+		}
+	}
+
+	// Cross-script clusters: antigravity+антигравити and englessias+инглесиас must each merge into 1 entry with Sessions==2
+	foundAG, foundENG := false, false
+	for _, rt := range rep.TopRecurringTerms {
+		allForms := append([]string{rt.Term}, rt.Variants...)
+		hasAGLat, hasAGCyr := false, false
+		hasENGLat, hasENGCyr := false, false
+		for _, f := range allForms {
+			if f == "antigravity" {
+				hasAGLat = true
+			}
+			if f == "антигравити" {
+				hasAGCyr = true
+			}
+			if f == "englessias" {
+				hasENGLat = true
+			}
+			if f == "инглесиас" {
+				hasENGCyr = true
+			}
+		}
+		if hasAGLat && hasAGCyr && rt.Sessions == 2 {
+			foundAG = true
+		}
+		if hasENGLat && hasENGCyr && rt.Sessions == 2 {
+			foundENG = true
+		}
+		if rt.Term == "singlehung" && rt.FrictionSec > 90.0 {
+			t.Errorf("single-session friction for singlehung must be capped <=90s, got %.1f", rt.FrictionSec)
+		}
+	}
+	if !foundAG {
+		t.Errorf("expected antigravity + антигравити merged into 1 cluster (sessions=2), got %+v", rep.TopRecurringTerms)
+	}
+	if !foundENG {
+		t.Errorf("expected englessias + инглесиас merged into 1 cluster (sessions=2), got %+v", rep.TopRecurringTerms)
+	}
+
+	// Redact=true must strip Examples completely
+	repRed := audit.RunAudit(audit.AuditOptions{Limit: 20, TopSessions: 25, Redact: true, Base: root, ChatFiles: files})
+	for _, rt := range repRed.TopRecurringTerms {
+		if len(rt.Examples) != 0 {
+			t.Errorf("expected empty Examples when Redact=true for %q, got %v", rt.Term, rt.Examples)
+		}
+	}
+}
+
+func TestShortStemThreeLetterCrossScriptDeterminismSnippetsAndSessionID(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "data")
+	var files []audit.ChatFileRef
+
+	// 1. Common RU words + technical host IDs must be filtered out; non-common шахты vs шахти stay separate.
+	noisePrompts := []string{
+		"проверь исследование компании почты почти превью архивы мышление леверидж server-12345678 host-998877 и шахты",
+		"еще одно исследование компании почте архивное мышления левериджи server-12345678 host-998877 и шахти",
+	}
+	for i, pr := range noisePrompts {
+		p := filepath.Join(dir, "rollout-2026-12-14T10-00-0"+string(rune('0'+i))+"-noise1112223"+string(rune('a'+i))+".jsonl")
+		writeJSONL(t, p,
+			map[string]any{"role": "user", "timestamp": "2026-12-13T10:00:00Z", "content": pr},
+			map[string]any{"role": "assistant", "timestamp": "2026-12-13T10:00:08Z", "content": []any{
+				map[string]any{"type": "tool_use", "name": "grep", "input": map[string]any{"pattern": "шахт"}},
+			}},
+		)
+		files = append(files, audit.ChatFileRef{App: "codex", Path: p})
+	}
+
+	// 2. Short 3-rune Russian noun stem: руна / руны / руну / руной -> 1 cluster with canonical "руна"
+	shortPrompts := []string{
+		"посмотри что выдает руна в конфиге",
+		"проверь все настройки руны на стенде",
+		"обнови локальную руну после сборки",
+		"посмотри прошлый запуск с руной напрямую",
+	}
+	for i, pr := range shortPrompts {
+		p := filepath.Join(dir, "short-"+string(rune('a'+i))+".jsonl")
+		writeJSONL(t, p,
+			map[string]any{"role": "user", "timestamp": "2026-12-13T11:00:00Z", "content": pr},
+			map[string]any{"role": "assistant", "timestamp": "2026-12-13T11:00:07Z", "content": []any{
+				map[string]any{"type": "tool_use", "name": "grep", "input": map[string]any{"pattern": "runa"}},
+			}},
+		)
+		files = append(files, audit.ChatFileRef{App: "antigravity", Path: p})
+	}
+
+	// 3. 3-letter RU<->EN abbreviations: гпт <-> gpt and впн <-> vpn
+	abbrSessions := []struct {
+		prompt string
+		query  string
+	}{
+		{"проверь гпт и впн роутинг сейчас", "gpt"},
+		{"configure gpt and vpn tunnel settings", "vpn"},
+	}
+	for i, as := range abbrSessions {
+		p := filepath.Join(dir, "abbr-"+string(rune('a'+i))+".jsonl")
+		writeJSONL(t, p,
+			map[string]any{"role": "user", "timestamp": "2026-12-13T12:00:00Z", "content": as.prompt},
+			map[string]any{"role": "assistant", "timestamp": "2026-12-13T12:00:06Z", "content": []any{
+				map[string]any{"type": "tool_use", "name": "grep", "input": map[string]any{"pattern": as.query}},
+			}},
+		)
+		files = append(files, audit.ChatFileRef{App: "codex", Path: p})
+	}
+
+	// 4. Canonical base title stability + HuntedTerms determinism when multiple inflections share one turn
+	canonPrompts := []string{
+		"инкрементальной и инкрементальная проверка фоксботом на стенде",
+		"запусти фоксботом тестовую сборку еще раз",
+		"посмотри логи фоксботом и инкрементальная ветка",
+		"сверь фоксбот с релизной сборкой",
+		"проверь фоксбот после обновления конфига",
+	}
+	for i, pr := range canonPrompts {
+		p := filepath.Join(dir, "canon-"+string(rune('a'+i))+".jsonl")
+		writeJSONL(t, p,
+			map[string]any{"role": "user", "timestamp": "2026-12-13T13:00:00Z", "content": pr},
+			map[string]any{"role": "assistant", "timestamp": "2026-12-13T13:00:09Z", "content": []any{
+				map[string]any{"type": "tool_use", "name": "grep", "input": map[string]any{"pattern": "инкрементальн"}},
+				map[string]any{"type": "tool_use", "name": "grep", "input": map[string]any{"pattern": "foxbot"}},
+			}},
+		)
+		files = append(files, audit.ChatFileRef{App: "antigravity", Path: p})
+	}
+
+	// 5. Long prompt with bare URL, macOS/Linux/tilde/Windows paths, and UUID -> cleaned & centered <= 70 runes
+	noisyLong := "Посмотри https://example.com/org/repo/issues/123456 и /Users/alice/projects/demo/main.go и /home/bob/work/app.go и ~/notes/todo.md и C:\\Users\\alice\\repo\\cfg.yaml с 550e8400-e29b-41d4-a716-446655440000 а также длинный вводный текст перед редким словом квантор затем длинное продолжение фразы после нужного слова для проверки центрирования"
+	for i := 0; i < 2; i++ {
+		p := filepath.Join(dir, "snip-"+string(rune('a'+i))+".jsonl")
+		writeJSONL(t, p,
+			map[string]any{"role": "user", "timestamp": "2026-12-13T14:00:00Z", "content": noisyLong},
+			map[string]any{"role": "assistant", "timestamp": "2026-12-13T14:00:05Z", "content": []any{
+				map[string]any{"type": "tool_use", "name": "grep", "input": map[string]any{"pattern": "квантор"}},
+			}},
+		)
+		files = append(files, audit.ChatFileRef{App: "codex", Path: p})
+	}
+
+	// RunAudit must be 100% deterministic across repeated invocations.
+	normalizeReport := func(r audit.AuditReport) string {
+		r.GeneratedAt = ""
+		r.BaselineTS = 0
+		b, err := json.Marshal(r)
+		if err != nil {
+			t.Fatalf("marshal report: %v", err)
+		}
+		return string(b)
+	}
+	rep1 := audit.RunAudit(audit.AuditOptions{Limit: 30, TopSessions: 25, Base: root, ChatFiles: files})
+	snap1 := normalizeReport(rep1)
+	for runIdx := 0; runIdx < 8; runIdx++ {
+		repN := audit.RunAudit(audit.AuditOptions{Limit: 30, TopSessions: 25, Base: root, ChatFiles: files})
+		if snapN := normalizeReport(repN); snapN != snap1 {
+			t.Fatalf("non-deterministic RunAudit on iteration %d:\nwant=%s\ngot =%s", runIdx+2, snap1, snapN)
+		}
+	}
+
+	// Check filtered common words & technical host IDs never appear.
+	banned := map[string]bool{
+		"исследование": true, "компании": true, "почты": true, "почти": true,
+		"превью": true, "архивы": true, "мышление": true, "леверидж": true,
+		"server-12345678": true, "host-998877": true,
+	}
+	foundRuna, foundGPT, foundVPN, foundFoxbot, foundKvantor := false, false, false, false, false
+	for _, rt := range rep1.TopRecurringTerms {
+		allForms := append([]string{rt.Term}, rt.Variants...)
+		for _, f := range allForms {
+			if banned[f] {
+				t.Errorf("filtered common word or host ID %q leaked into cluster %+v", f, rt)
+			}
+		}
+		hasShahty, hasShahti := false, false
+		hasGPTLat, hasGPTCyr := false, false
+		hasVPNLat, hasVPNCyr := false, false
+		for _, f := range allForms {
+			switch f {
+			case "шахты":
+				hasShahty = true
+			case "шахти":
+				hasShahti = true
+			case "gpt":
+				hasGPTLat = true
+			case "гпт":
+				hasGPTCyr = true
+			case "vpn":
+				hasVPNLat = true
+			case "впн":
+				hasVPNCyr = true
+			}
+		}
+		if hasShahty && hasShahti {
+			t.Errorf("hard -ы and soft -и tokens шахты+шахти must not merge: %+v", rt)
+		}
+		if rt.Term == "руна" && rt.Sessions == 4 && len(rt.Variants) == 3 {
+			foundRuna = true
+		}
+		if hasGPTLat && hasGPTCyr && rt.Sessions == 2 {
+			foundGPT = true
+		}
+		if hasVPNLat && hasVPNCyr && rt.Sessions == 2 {
+			foundVPN = true
+		}
+		if rt.Term == "фоксбот" && rt.Sessions == 5 {
+			foundFoxbot = true
+		}
+		if rt.Term == "квантор" {
+			foundKvantor = true
+			if len(rt.Examples) == 0 {
+				t.Fatalf("expected snippet example for квантор")
+			}
+			ex := rt.Examples[0]
+			if rl := utf8.RuneCountInString(ex); rl > 70 {
+				t.Errorf("example snippet exceeds 70 runes (%d): %q", rl, ex)
+			}
+			if !strings.Contains(strings.ToLower(ex), "квантор") {
+				t.Errorf("example snippet lost target keyword квантор: %q", ex)
+			}
+			for _, badFrag := range []string{"https://", "/Users/", "/home/", "~/", `C:\Users`, "550e8400"} {
+				if strings.Contains(ex, badFrag) {
+					t.Errorf("example snippet leaked noisy fragment %q: %q", badFrag, ex)
+				}
+			}
+		}
+	}
+	if !foundRuna {
+		t.Errorf("expected 3-rune stem cluster руна (4 sessions, 3 variants), got %+v", rep1.TopRecurringTerms)
+	}
+	if !foundGPT {
+		t.Errorf("expected 3-letter cross-script cluster гпт+gpt (2 sessions), got %+v", rep1.TopRecurringTerms)
+	}
+	if !foundVPN {
+		t.Errorf("expected 3-letter cross-script cluster впн+vpn (2 sessions), got %+v", rep1.TopRecurringTerms)
+	}
+	if !foundFoxbot {
+		t.Errorf("expected canonical short base title фоксбот (5 sessions) over oblique фоксботом, got %+v", rep1.TopRecurringTerms)
+	}
+	if !foundKvantor {
+		t.Errorf("expected квантор cluster with cleaned <=70-rune example, got %+v", rep1.TopRecurringTerms)
+	}
+
+	// Session display IDs for rollout-2026-... and YYYY-MM-DD-... must preserve unique trailing tails.
+	sA := audit.FormatSessionDisplayID("rollout-2026-12-14T10-20-30-019d61d3-aaaa-111122223333", false)
+	sB := audit.FormatSessionDisplayID("rollout-2026-12-14T10-20-30-019d61d3-bbbb-444455556666", false)
+	if !strings.HasPrefix(sA, "…") || !strings.HasPrefix(sB, "…") || sA == sB {
+		t.Errorf("expected distinct trailing tails for rollout IDs, got %q and %q", sA, sB)
+	}
+	if utf8.RuneCountInString(sA) != 12 || utf8.RuneCountInString(sB) != 12 {
+		t.Errorf("expected 12-rune display IDs, got %q (%d) and %q (%d)", sA, utf8.RuneCountInString(sA), sB, utf8.RuneCountInString(sB))
+	}
+	sDate := audit.FormatSessionDisplayID("2026-12-14-session-xyz987654321", false)
+	if sDate != "…yz987654321" {
+		t.Errorf("expected date-prefixed ID to keep tail, got %q", sDate)
+	}
+	sUUID := audit.FormatSessionDisplayID("cc6736d7-9654-4824-a75c-97216c76c372", false)
+	if sUUID != "cc6736d7-965" {
+		t.Errorf("expected standard UUID to keep first 12 chars, got %q", sUUID)
 	}
 }
