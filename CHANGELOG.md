@@ -4,6 +4,11 @@ All notable changes to `englessias` are documented here.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-15
+
+- GitHub CLI can install both agent skills by name. The full setup guide moved from `SKILL.md` to `skills/englessias/SKILL.md`. The quick example runs without access to chat history.
+- Download the Russian vocabulary list, Markdown reference, four topic packs, combined dictionary and test phrases directly from the release. Each file has a SHA-256 checksum.
+
 ## [0.5.0] - 2026-12-15
 
 ### Getting started

@@ -1,15 +1,16 @@
 ---
 name: englessias
-description: Audit project vocabulary across authorized local chat sources, build and verify an englessias glossary, or configure a prompt hook for Claude Code, Codex CLI and other agents. Use the project glossary quick start for single-term demonstrations.
+description: Build a project glossary from recurring names and corrections in authorized local chats, verify it and set up prompt hooks for Claude Code or Codex CLI. Use for an explicit audit or persistent setup. Собрать словарь проектов по выбранным чатам и подключить подсказки агенту.
+license: MIT
 ---
 
-# Agent Playbook (`englessias`) — Multi-Wave Pyramid Discovery to Verified Outputs
+# Build and connect a project glossary with englessias
 
-For a demonstration or a single unfamiliar project name, use the [quick skill](skills/englessias-project-glossary/SKILL.md). Run its temporary example only. It needs no transcripts or agent configuration.
+For a demonstration or a single unfamiliar project name, use the [quick skill](https://github.com/rfc1180/englessias/blob/v0.5.1/skills/englessias-project-glossary/SKILL.md). Run its temporary example only. It needs no transcripts or agent configuration.
 
 Use the workflow below for an explicitly requested vocabulary audit or persistent setup. Limit all discovery steps to authorized sources, including files, transcripts and application settings. Use a private temporary directory for each run. Substitute that directory for the sample scratch paths throughout.
 
-Check `englessias --help` for `verify` and `scan` before using the full workflow. These require [v0.5.0 or later](https://github.com/rfc1180/englessias/releases). The [integration guide](docs/project-glossary.md) covers both agents, including Codex hook review.
+Check `englessias --help` for `verify` and `scan` before using the full workflow. These require [v0.5.0 or later](https://github.com/rfc1180/englessias/releases). The [integration guide](https://github.com/rfc1180/englessias/blob/v0.5.1/docs/project-glossary.md) covers both agents, including Codex hook review.
 
 The Go binary (`cmd/englessias`, `internal/*`) is intentionally **generic, zero-dependency, and vendor-agnostic**. All app-specific discovery paths and agent wiring recipes live here in `SKILL.md`.
 
@@ -41,7 +42,7 @@ Check all three pillars across multiple expanding waves so nothing falls through
 3. **Never rewrite the user's prompt:** `englessias` only injects short advisory `additionalContext` (or exports static `rules-md` for hookless agents).
 4. **Always back up before editing:** save a timestamped `.bak` copy of any real agent config and preserve all existing hooks untouched.
 5. **Hard verification gate before wiring:** run `englessias verify` against a scaled regression suite (positives + everyday negatives + `!ForbiddenTerm` homonym anti-collisions) and require **100% PASS** before touching any agent config.
-6. **Know the mechanics:** read [`LINGUISTICS.md`](LINGUISTICS.md) when explaining stemming, derivational adjectives, mixed-script tokens, spoken acronyms, homonyms (`when`/`not_when`), keyboard layouts, or dictation glues.
+6. Read [`LINGUISTICS.md`](https://github.com/rfc1180/englessias/blob/v0.5.1/LINGUISTICS.md) when explaining stemming, derivational adjectives, mixed-script tokens, spoken acronyms, homonyms (`when`/`not_when`), keyboard layouts, or dictation glues.
 
 ---
 
@@ -67,16 +68,10 @@ Check which agent(s) exist locally (read-only) before Phase 1 and Phase 3:
 
 ## Phase 0 — Ensure Binary Is Available
 
-Check `command -v englessias`. If missing, install the prebuilt binary (no Go required):
+Check `command -v englessias`. If missing and installation is authorized, download the matching archive from [GitHub Releases](https://github.com/rfc1180/englessias/releases/tag/v0.5.1) and verify its SHA-256 against `checksums.txt`. With Go 1.22+ you can also install from source.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/rfc1180/englessias/main/install.sh | sh
-```
-
-Or download from [GitHub Releases](https://github.com/rfc1180/englessias/releases) (`darwin/arm64`, `darwin/amd64`, `linux/amd64`, `linux/arm64`, `windows/amd64`, SHA-256 verified), or build with Go 1.22+:
-
-```bash
-go install github.com/rfc1180/englessias/cmd/englessias@v0.5.0
+go install github.com/rfc1180/englessias/cmd/englessias@v0.5.1
 # or from a local clone:
 make install   # installs to ~/.local/bin/englessias
 ```

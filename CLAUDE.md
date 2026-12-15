@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Read [`AGENTS.md`](AGENTS.md) for architecture, invariants, and test commands, [`LINGUISTICS.md`](LINGUISTICS.md) for linguistic resolution rules, and [`SKILL.md`](SKILL.md) when onboarding a user on their machine.
+Read [`AGENTS.md`](AGENTS.md) for architecture, invariants and tests, and [`LINGUISTICS.md`](LINGUISTICS.md) for matching rules. Use the [temporary example](skills/englessias-project-glossary/SKILL.md) for one term and the [setup guide](skills/englessias/SKILL.md) for a requested audit or persistent configuration.
 
 Quick checks:
 - Run vet & tests: `go vet ./... && go test -race ./...`

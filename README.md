@@ -1,4 +1,4 @@
-**English** · [Русский](README.ru.md) · [Русский словарь и проверка фраз](https://rfc1180.github.io/englessias/ru/slovar/) · [Demo](https://rfc1180.github.io/englessias/) · [Download](https://github.com/rfc1180/englessias/releases/latest)
+**English** · [Русский](README.ru.md) · [Скачать словарь](https://github.com/rfc1180/englessias/releases/download/v0.5.1/ru-it.tsv) · [Demo](https://rfc1180.github.io/englessias/) · [Download](https://github.com/rfc1180/englessias/releases/latest)
 
 # englessias — an offline project glossary for Claude Code and Codex CLI
 
@@ -12,14 +12,16 @@ Add a term once. When a typed or dictated phrase matches, englessias can give th
 | `события в постхоге` | The same hint from an inflected Russian spelling |
 | `post hoc analysis` | No hint |
 
-**Russian voice dictation.** [Test your own text locally in the browser](https://rfc1180.github.io/englessias/ru/slovar/) or download [four vocabulary packs](https://rfc1180.github.io/englessias/ru/slovar/#words). They cover databases, infrastructure, web development and AI tools. Try `кэш в редисе` (Redis cache) and `салат с редисом` (radish salad).
+**Инглесиас — словарь проектов для Claude Code и Codex CLI.** Диктовка «кэш в редисе» даёт агенту ссылку на Redis. На «салат с редисом» словарь молчит. [Русский словарь программиста](README.ru.md#русский-словарь-программиста-для-диктовки) содержит 40 названий и 91 вариант написания.
+
+Use the [custom vocabulary](https://github.com/rfc1180/englessias/releases/download/v0.5.1/vocab.txt) in a dictation app that accepts word lists. For AI coding agents, download the [Markdown reference](https://github.com/rfc1180/englessias/releases/download/v0.5.1/glossary.md) or test the [Russian dictionary](https://github.com/rfc1180/englessias/releases/download/v0.5.1/ru-it.tsv) with [70 examples](https://github.com/rfc1180/englessias/releases/download/v0.5.1/checks.txt) using `englessias verify checks.txt --lexicon ru-it.tsv`.
 
 ## Try one term without sharing chat history
 
 [Download a binary](https://github.com/rfc1180/englessias/releases/latest) for macOS, Linux or Windows. To install from source with Go 1.22 or later, run this command.
 
 ```sh
-go install github.com/rfc1180/englessias/cmd/englessias@v0.5.0
+go install github.com/rfc1180/englessias/cmd/englessias@v0.5.1
 ```
 
 With `englessias` on your PATH, run this on macOS or Linux. It removes the temporary glossary on exit and leaves your agent settings untouched.
@@ -38,7 +40,7 @@ With `englessias` on your PATH, run this on macOS or Linux. It removes the tempo
 )
 ```
 
-The first two prompts return PostHog and its documentation link. The third returns zero hints. [See all ten test phrases](https://github.com/rfc1180/englessias/blob/v0.5.0/.github/check-glossary.sh).
+The first two prompts return PostHog and its documentation link. The third returns zero hints. [See all ten test phrases](https://github.com/rfc1180/englessias/blob/v0.5.1/.github/check-glossary.sh).
 
 ## Connect your agent
 
@@ -47,14 +49,22 @@ Follow the [Claude Code and Codex CLI setup guide](docs/project-glossary.md#conn
 To let an agent run the example for you, add the [quick skill](skills/englessias-project-glossary/SKILL.md) to the current project. Install the CLI separately.
 
 ```sh
-npx skills add rfc1180/englessias --skill englessias-project-glossary --project -a codex claude-code
+gh skill install rfc1180/englessias englessias-project-glossary --agent codex --scope project
 ```
+
+For Claude Code, replace `codex` with `claude-code`. For GitHub Copilot, use `github-copilot`. If your GitHub CLI lacks `gh skill`, run `npx skills add rfc1180/englessias --skill englessias-project-glossary --project -a codex claude-code`.
+
+Ask the agent to test “check the post hog events” and “post hoc analysis” in a temporary glossary without reading any chats.
 
 ## Use your own vocabulary
 
 Give `remember` an existing file with `--ref` and optional nicknames with `--aliases`. Test a match and a similar phrase that should stay silent. Built-in matching focuses on English and Russian. Supply explicit aliases for other languages.
 
-The optional [full audit guide](SKILL.md) finds recurring terms in selected chats. Configure transcript sources only when you want an audit. Use `englessias doctor` to check that they match real files. Zero chats scanned means there is no evidence to assess.
+The optional [full audit guide](skills/englessias/SKILL.md) finds recurring terms in selected chats. Configure transcript sources only when you want an audit. Use `englessias doctor` to check that they match real files. Zero chats scanned means there is no evidence to assess.
+
+```sh
+gh skill install rfc1180/englessias englessias --agent codex --scope project
+```
 
 ## How the glossary matches your words
 
@@ -140,7 +150,7 @@ Run `englessias audit --all-turns --html` on your own history to measure your ow
 - **Standalone local HTML report & redacted Markdown:** `englessias audit --all-turns --html` writes a self-contained offline HTML report (`0600 (Unix)` permissions; add `--redact` before sharing); `englessias audit --markdown --redact` prints a shareable Markdown report with hashed session IDs and no prompt previews.
 - **Environment, `--ref`, guard & hygiene diagnostics (`doctor`, `impact`):** `englessias doctor --check-refs --check-guards` (or `--json`) verifies runtime, config/lexicon integrity, local `--ref` paths on disk, `when:`/`not_when:` guard footguns (self-triggers, self-blocks, unguarded short aliases), `history_sources` globs, and `zstd`; `englessias impact` also surfaces noisy and stale lexicon entries from observed hook telemetry.
 - **Inline memory (opt-in only):** `allow_inline_memory` defaults to `false`. When enabled, start-of-line commands (`remember: X -> Y`, `запомни: X — Y`, `forget term X`) update your lexicon; include `"don't remember"` / `"no lexicon"` / `"не запоминай"` in any prompt to bypass completely.
-- **Generic pre-prompt hook:** `englessias hook --format standard|wrapped|antigravity|auto` runs a fail-open stdin/stdout JSON hook (agent setup matrix in [`SKILL.md`](SKILL.md)).
+- **Generic pre-prompt hook:** `englessias hook --format standard|wrapped|antigravity|auto` runs a fail-open stdin/stdout JSON hook (agent setup matrix in [`SKILL.md`](skills/englessias/SKILL.md)).
 
 </details>
 

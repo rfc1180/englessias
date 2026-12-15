@@ -15,7 +15,7 @@
 
 ## Hard Invariants (Must Preserve on Every Change)
 1. **Zero external dependencies:** Go 1.22+ standard library only (`go.mod` must have zero `require` directives).
-2. **Clean vendor-free core:** never hardcode third-party app paths, agent config patchers, or `$HOME` auto-scanners in Go code — keep app-specific discovery/wiring recipes in `SKILL.md`.
+2. **Clean vendor-free core:** never hardcode third-party app paths, agent config patchers, or `$HOME` auto-scanners in Go code — keep app-specific discovery/wiring recipes in [the setup skill](skills/englessias/SKILL.md).
 3. **Fail-open hooks:** `englessias hook [--format standard|wrapped|antigravity|auto]` MUST exit `0` and output valid JSON (`{}` on any error or empty hint).
 4. **Fast offline matching:** keep Stage-1 offline latency under ~5 ms on typical lexicons.
 5. **End-only inflection stripping:** strip grammatical/derivational inflections strictly from the END of words. Adjectives must never trigger front-chopping; prefix trims (dictation glue) MUST be marked `Soft: true`.

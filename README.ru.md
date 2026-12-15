@@ -1,6 +1,6 @@
-[English](README.md) · **Русский** · [Проверить свою фразу](https://rfc1180.github.io/englessias/ru/slovar/) · [Установка](https://github.com/rfc1180/englessias/releases/latest)
+[English](README.md) · **Русский** · [Скачать словарь](https://github.com/rfc1180/englessias/releases/download/v0.5.1/ru-it.tsv) · [Установка](https://github.com/rfc1180/englessias/releases/latest)
 
-# englessias — словарь проектов для Claude Code и Codex CLI
+# Инглесиас (englessias) — словарь проектов для Claude Code и Codex CLI
 
 Вы диктуете «проверь события в постхоге». Агент получает название **PostHog** и ссылку на нужную инструкцию. Ваш текст остаётся без изменений.
 
@@ -14,24 +14,25 @@
 
 ## Русский словарь программиста для диктовки
 
-[Введите свою фразу в браузере](https://rfc1180.github.io/englessias/ru/slovar/). Проверка выполняется на устройстве. «Кэш в редисе» даёт ссылку на Redis, «салат с редисом» проходит без подсказки. Если забыли сменить раскладку, попробуйте `вщслук`.
+Словарь отличает «кэш в редисе» от «салат с редисом». В первом случае агент получит ссылку на Redis. Во втором подсказки нет. [Проверить свою фразу](https://rfc1180.github.io/englessias/ru/slovar/).
 
-Отдельные наборы для englessias можно скачать по темам — [данные](https://rfc1180.github.io/englessias/ru/slovar/data.tsv), [инфраструктура](https://rfc1180.github.io/englessias/ru/slovar/infra.tsv), [веб-разработка](https://rfc1180.github.io/englessias/ru/slovar/web.tsv) и [ИИ](https://rfc1180.github.io/englessias/ru/slovar/agents.tsv). В каждом по 10 терминов с русскими вариантами написания и ссылками.
+На GitHub можно скачать 40 терминов одним файлом или взять 10 по теме. В каждом наборе есть русские варианты написания и ссылки на документацию.
 
 | Для чего | Что скачать |
 | --- | --- |
-| Диктовка | [Список из 40 названий](https://rfc1180.github.io/englessias/ru/slovar/vocab.txt) для приложений с личным словарём |
-| Инструкции или чат с ИИ | [Справочник в Markdown](https://rfc1180.github.io/englessias/ru/slovar/glossary.md) с примерами и исключениями |
-| Подсказки englessias | [Общий словарь](https://rfc1180.github.io/englessias/ru/slovar/ru-it.tsv) и [контрольные фразы](https://rfc1180.github.io/englessias/ru/slovar/checks.txt) |
+| Диктовка | [Список из 40 названий](https://github.com/rfc1180/englessias/releases/download/v0.5.1/vocab.txt) для приложений с личным словарём |
+| Инструкции или чат с ИИ | [Справочник в Markdown](https://github.com/rfc1180/englessias/releases/download/v0.5.1/glossary.md) с примерами и исключениями |
+| Подсказки по теме | [Данные](https://github.com/rfc1180/englessias/releases/download/v0.5.1/data.tsv) · [Инфраструктура](https://github.com/rfc1180/englessias/releases/download/v0.5.1/infra.tsv) · [Веб-разработка](https://github.com/rfc1180/englessias/releases/download/v0.5.1/web.tsv) · [ИИ](https://github.com/rfc1180/englessias/releases/download/v0.5.1/agents.tsv) |
+| Подсказки englessias | [Общий словарь](https://github.com/rfc1180/englessias/releases/download/v0.5.1/ru-it.tsv) и [контрольные фразы](https://github.com/rfc1180/englessias/releases/download/v0.5.1/checks.txt) |
 
-Сохраните два последних файла в одну папку и запустите там `englessias verify checks.txt --lexicon ru-it.tsv` в версии 0.5.0 или новее. Личный словарь останется без изменений. Для постоянного подключения используйте `englessias import ru-it.tsv` в отдельном профиле или после резервного копирования. Импорт может заменить объяснения и ссылки у существующих записей.
+Сохраните общий словарь и контрольные фразы в одну папку и запустите там `englessias verify checks.txt --lexicon ru-it.tsv` в версии 0.5.0 или новее. Личный словарь останется без изменений. Для постоянного подключения используйте `englessias import ru-it.tsv` в отдельном профиле или после резервного копирования. Импорт может заменить объяснения и ссылки у существующих записей.
 
 ## Попробуйте без доступа к чатам
 
 [Скачайте программу](https://github.com/rfc1180/englessias/releases/latest) для macOS, Linux или Windows. Для сборки из исходников понадобится Go 1.22 или новее.
 
 ```sh
-go install github.com/rfc1180/englessias/cmd/englessias@v0.5.0
+go install github.com/rfc1180/englessias/cmd/englessias@v0.5.1
 ```
 
 Когда команда `englessias` доступна в терминале, запустите пример на macOS или Linux. Временный словарь удалится при выходе. Настройки агентов останутся прежними.
@@ -50,7 +51,7 @@ go install github.com/rfc1180/englessias/cmd/englessias@v0.5.0
 )
 ```
 
-Первые два запроса вернут PostHog и ссылку. Третий вернёт ноль подсказок. [Проверить все десять фраз](https://github.com/rfc1180/englessias/blob/v0.5.0/.github/check-glossary.sh).
+Первые два запроса вернут PostHog и ссылку. Третий вернёт ноль подсказок. [Проверить все десять фраз](https://github.com/rfc1180/englessias/blob/v0.5.1/.github/check-glossary.sh).
 
 ## Подключение к агенту
 
@@ -59,14 +60,22 @@ go install github.com/rfc1180/englessias/cmd/englessias@v0.5.0
 Для короткой пробы можно установить [навык](skills/englessias-project-glossary/SKILL.md) в текущий проект. Сама программа устанавливается отдельно.
 
 ```sh
-npx skills add rfc1180/englessias --skill englessias-project-glossary --project -a codex claude-code
+gh skill install rfc1180/englessias englessias-project-glossary --agent codex --scope project
 ```
+
+Для Claude Code замените `codex` на `claude-code`, для GitHub Copilot — на `github-copilot`. Если в GitHub CLI нет команды `gh skill`, используйте `npx skills add rfc1180/englessias --skill englessias-project-glossary --project -a codex claude-code`.
+
+Попросите агента проверить «события в постхоге» и «post hoc analysis» во временном словаре без чтения чатов.
 
 ## Свои термины и история чатов
 
 Вместо ссылки можно передать существующий файл через `--ref`, а для прозвищ использовать `--aliases`. Проверяйте и нужное совпадение, и похожую фразу, где словарь должен молчать. Основные языки — русский и английский. Для других языков можно задать варианты вручную.
 
-[Полная инструкция для агента](SKILL.md) пригодится, когда вы захотите найти частые ошибки в выбранных чатах. Для этого отдельно укажите источники и проверьте их через `englessias doctor`. Ноль прочитанных чатов означает, что данных для оценки нет.
+[Полная инструкция для агента](skills/englessias/SKILL.md) пригодится, когда вы захотите найти частые ошибки в выбранных чатах. Для этого отдельно укажите источники и проверьте их через `englessias doctor`. Ноль прочитанных чатов означает, что данных для оценки нет.
+
+```sh
+gh skill install rfc1180/englessias englessias --agent codex --scope project
+```
 
 ## Как работает сопоставление
 
@@ -152,7 +161,7 @@ englessias export --format tsv --out lexicon.tsv                  # бэкап �
 - **Автономный локальный HTML-отчёт и обезличенный Markdown:** `englessias audit --all-turns --html` сохраняет автономный HTML-отчёт (`0600 (Unix)`; добавьте `--redact` перед публикацией); `englessias audit --markdown --redact` выводит безопасный Markdown-отчёт с хэшами сессий и без текстов промптов.
 - **Диагностика, `--ref`, охранники и гигиена (`doctor`, `impact`):** `englessias doctor --check-refs --check-guards` (или `--json`) проверяет окружение, целостность конфига и словаря, локальные пути `--ref` на диске, ошибки в охранниках `when:`/`not_when:` (самотриггеры, самоблокировки, короткие алиасы без охраны), `history_sources` и `zstd`; `englessias impact` также показывает шумные и неиспользуемые термины по телеметрии хука.
 - **Команды памяти в чате (только по opt-in):** `allow_inline_memory` по умолчанию `false`. При включении работают команды с начала строки (`запомни: X — Y`, `remember: X -> Y`, `убери из словаря X`), а фразы `"не запоминай"` / `"don't remember"` / `"no lexicon"` полностью отключают словарь на этот запрос.
-- **Универсальный хук:** `englessias hook --format standard|wrapped|antigravity|auto` (матрица подключения агентов — в [`SKILL.md`](SKILL.md)).
+- **Универсальный хук:** `englessias hook --format standard|wrapped|antigravity|auto` (матрица подключения агентов — в [`SKILL.md`](skills/englessias/SKILL.md)).
 
 </details>
 

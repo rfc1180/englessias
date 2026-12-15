@@ -51,15 +51,25 @@ jobs:
           mkdir -p "$STAGE" dist
           go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" \
             -o "${STAGE}/englessias${{ matrix.ext }}" ./cmd/englessias
-          cp LICENSE README.md README.ru.md SKILL.md LINGUISTICS.md CHANGELOG.md SECURITY.md CONTRIBUTING.md "$STAGE/"
-          mkdir -p "$STAGE/docs" "$STAGE/skills/englessias-project-glossary"
+          cp LICENSE README.md README.ru.md LINGUISTICS.md CHANGELOG.md SECURITY.md CONTRIBUTING.md "$STAGE/"
+          mkdir -p "$STAGE/docs"
           cp docs/project-glossary.md "$STAGE/docs/"
-          cp skills/englessias-project-glossary/SKILL.md "$STAGE/skills/englessias-project-glossary/"
+          for skill in englessias englessias-project-glossary; do
+            install -Dm644 "skills/$skill/SKILL.md" "$STAGE/skills/$skill/SKILL.md"
+          done
           if [ "${{ matrix.archive }}" = "zip" ]; then
             (cd "$STAGE" && zip -q -r "../../dist/englessias_${VERSION}_${GOOS}_${GOARCH}.zip" .)
           else
-            tar -C "$STAGE" -czf "dist/englessias_${VERSION}_${GOOS}_${GOARCH}.tar.gz" englessias LICENSE README.md README.ru.md SKILL.md LINGUISTICS.md CHANGELOG.md SECURITY.md CONTRIBUTING.md docs skills
+            tar -C "$STAGE" -czf "dist/englessias_${VERSION}_${GOOS}_${GOARCH}.tar.gz" englessias LICENSE README.md README.ru.md LINGUISTICS.md CHANGELOG.md SECURITY.md CONTRIBUTING.md docs skills
           fi
+      - name: Prepare the Russian dictionary and standalone downloads
+        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        run: |
+          packs="$RUNNER_TEMP/ru-packs"
+          mkdir -p "$packs"
+          cp docs/ru/slovar/{agents,data,infra,web}.tsv docs/ru/slovar/checks.txt "$packs/"
+          go run ./cmd/ruglossary "$packs"
+          cp "$packs"/{agents,data,infra,web,ru-it}.tsv "$packs"/{checks.txt,glossary.md,vocab.txt} dist/
       - uses: actions/upload-artifact@v4
         with:
           name: dist-${{ matrix.goos }}-${{ matrix.goarch }}
@@ -80,7 +90,7 @@ jobs:
       - name: Generate checksums
         run: |
           cd dist
-          sha256sum englessias_* > checksums.txt
+          sha256sum englessias_* {agents,data,infra,web,ru-it}.tsv checks.txt glossary.md vocab.txt > checksums.txt
           cat checksums.txt
       - name: Verify the packaged CLI against the examples
         run: |
@@ -89,6 +99,11 @@ jobs:
           tar -xzf "dist/englessias_${VERSION}_linux_amd64.tar.gz" -C "$RUNNER_TEMP/smoke"
           test "$("$RUNNER_TEMP/smoke/englessias" --version)" = "englessias $VERSION"
           bash .github/check-glossary.sh "$RUNNER_TEMP/smoke/englessias"
+          export ENGLESSIAS_HOME="$RUNNER_TEMP/smoke-home"
+          "$RUNNER_TEMP/smoke/englessias" verify dist/checks.txt --lexicon dist/ru-it.tsv
+          for skill in englessias englessias-project-glossary; do
+            cmp "skills/$skill/SKILL.md" "$RUNNER_TEMP/smoke/skills/$skill/SKILL.md"
+          done
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

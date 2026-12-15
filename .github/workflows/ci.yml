@@ -21,6 +21,15 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ matrix.go-version }}
+      - name: Check the GitHub skill paths and names
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          test ! -f SKILL.md
+          for skill in englessias englessias-project-glossary; do
+            grep -Fxq "name: $skill" "skills/$skill/SKILL.md"
+            grep -Eq '^description: .+' "skills/$skill/SKILL.md"
+          done
       - name: Vet and run unit tests (with -race on Unix)
         shell: bash
         run: |
