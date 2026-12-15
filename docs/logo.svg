@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="logoGrad" gradientUnits="userSpaceOnUse" x1="12" y1="50" x2="88" y2="50">
+      <stop offset="0%" stop-color="#00C48C"/>
+      <stop offset="52%" stop-color="#2CE39B"/>
+      <stop offset="100%" stop-color="#9BE855"/>
+    </linearGradient>
+  </defs>
+  <rect x="24" y="24" width="464" height="464" rx="108"
+        fill="#13161E" stroke="#282F3D" stroke-width="2.5"/>
+  <g transform="translate(52, 58) scale(4.08)">
+    <path d="M 15 53 C 28 53, 49.5 46.5, 52.5 32.5 C 55 21.5, 46.5 16, 37.5 19 C 26 22.8, 22 38.5, 24.8 53 C 27.6 67.5, 39 74, 50.5 69.5 C 58.2 66.5, 62.5 60, 70 60 L 83 60"
+          fill="none" stroke="url(#logoGrad)" stroke-width="8.4"
+          stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 73 50 L 84 60 L 73 70"
+          fill="none" stroke="url(#logoGrad)" stroke-width="8.4"
+          stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

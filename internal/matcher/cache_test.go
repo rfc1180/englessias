@@ -3,6 +3,7 @@ package matcher_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -38,7 +39,16 @@ func TestMatcherCacheHitInvalidateAndFailOpen(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cache file was not created: %v", err)
 	}
-	if fi.Mode().Perm() != 0o600 {
+	if !fi.Mode().IsRegular() {
+		t.Fatalf("cache is not a regular file: %v", fi.Mode())
+	}
+	// Windows exposes the read-only attribute through the owner write bit.
+	// The remaining Unix mode bits say nothing about the Windows ACL.
+	if runtime.GOOS == "windows" {
+		if fi.Mode().Perm()&0o200 == 0 {
+			t.Error("expected a writable cache for subsequent updates")
+		}
+	} else if fi.Mode().Perm() != 0o600 {
 		t.Errorf("expected cache mode 0600, got %04o", fi.Mode().Perm())
 	}
 

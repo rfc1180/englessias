@@ -52,4 +52,5 @@ jobs:
           "$BIN" export --format vocab-txt > /dev/null
           "$BIN" export --format rules-md > /dev/null
           "$BIN" impact --days 7 --json
+          bash .github/check-glossary.sh "$BIN"
           rm -f "$BIN"

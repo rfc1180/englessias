@@ -51,11 +51,14 @@ jobs:
           mkdir -p "$STAGE" dist
           go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" \
             -o "${STAGE}/englessias${{ matrix.ext }}" ./cmd/englessias
-          cp LICENSE README.md "$STAGE/"
+          cp LICENSE README.md README.ru.md SKILL.md LINGUISTICS.md CHANGELOG.md SECURITY.md CONTRIBUTING.md "$STAGE/"
+          mkdir -p "$STAGE/docs" "$STAGE/skills/englessias-project-glossary"
+          cp docs/project-glossary.md "$STAGE/docs/"
+          cp skills/englessias-project-glossary/SKILL.md "$STAGE/skills/englessias-project-glossary/"
           if [ "${{ matrix.archive }}" = "zip" ]; then
             (cd "$STAGE" && zip -q -r "../../dist/englessias_${VERSION}_${GOOS}_${GOARCH}.zip" .)
           else
-            tar -C "$STAGE" -czf "dist/englessias_${VERSION}_${GOOS}_${GOARCH}.tar.gz" "englessias${{ matrix.ext }}" LICENSE README.md
+            tar -C "$STAGE" -czf "dist/englessias_${VERSION}_${GOOS}_${GOARCH}.tar.gz" englessias LICENSE README.md README.ru.md SKILL.md LINGUISTICS.md CHANGELOG.md SECURITY.md CONTRIBUTING.md docs skills
           fi
       - uses: actions/upload-artifact@v4
         with:
@@ -79,6 +82,13 @@ jobs:
           cd dist
           sha256sum englessias_* > checksums.txt
           cat checksums.txt
+      - name: Verify the packaged CLI against the examples
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p "$RUNNER_TEMP/smoke"
+          tar -xzf "dist/englessias_${VERSION}_linux_amd64.tar.gz" -C "$RUNNER_TEMP/smoke"
+          test "$("$RUNNER_TEMP/smoke/englessias" --version)" = "englessias $VERSION"
+          bash .github/check-glossary.sh "$RUNNER_TEMP/smoke/englessias"
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

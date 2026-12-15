@@ -1,5 +1,5 @@
 BINARY := englessias
-VERSION ?= 0.4.1
+VERSION ?= 0.5.0
 GO ?= go
 INSTALL_DIR ?= $(HOME)/.local/bin
 LDFLAGS := -s -w -X main.version=$(VERSION)

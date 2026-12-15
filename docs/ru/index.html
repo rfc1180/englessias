@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>englessias — словарь проектов для Claude Code и Codex CLI</title>
+<meta name="description" content="Научите агента узнавать проекты по прозвищам и вариантам написания после диктовки. Claude Code и Codex CLI получат подсказку и ссылку на документацию.">
+<link rel="canonical" href="https://rfc1180.github.io/englessias/ru/">
+<link rel="alternate" hreflang="en" href="https://rfc1180.github.io/englessias/">
+<link rel="alternate" hreflang="ru" href="https://rfc1180.github.io/englessias/ru/">
+<link rel="alternate" hreflang="x-default" href="https://rfc1180.github.io/englessias/">
+<link rel="icon" href="../logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<meta property="og:title" content="englessias — словарь проектов для Claude Code и Codex CLI">
+<meta property="og:description" content="Научите агента узнавать проекты по прозвищам и вариантам написания после диктовки. Claude Code и Codex CLI получат подсказку и ссылку на документацию.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://rfc1180.github.io/englessias/ru/">
+<meta property="og:image" content="https://rfc1180.github.io/englessias/preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"englessias","description":"Научите агента узнавать проекты по прозвищам и вариантам написания после диктовки. Claude Code и Codex CLI получат подсказку и ссылку на документацию.","url":"https://rfc1180.github.io/englessias/ru/","codeRepository":"https://github.com/rfc1180/englessias","programmingLanguage":"Go","license":"https://github.com/rfc1180/englessias/blob/main/LICENSE","inLanguage":"ru"}</script>
+<script defer src="../demo.js"></script>
+</head>
+<body>
+<header class="wrap">
+<a href="../" class="brand"><img src="../logo.svg" alt="" width="38" height="38">englessias</a>
+<nav><a href="#setup">Установка</a><a href="https://github.com/rfc1180/englessias">GitHub <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></a><a href="../" lang="en" class="lang">EN</a></nav>
+</header>
+<main>
+<section class="wrap hero">
+<div class="intro">
+<p class="label"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>Локальный словарь проектов</p>
+<h1>Одно имя.<br><em>Много форм.</em></h1>
+<p class="lead">Пусть Claude Code и Codex CLI узнают название проекта и получат ссылку на его документацию, даже если диктовка подвела.</p>
+<div class="actions"><a class="primary" href="https://github.com/rfc1180/englessias/releases/latest"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v13m-6-6 6 6 6-6M4 16v5h16v-5"/></svg>Скачать</a><a class="secondary" href="https://github.com/rfc1180/englessias/blob/main/docs/project-glossary.md">Инструкция <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></a></div>
+<p class="small">macOS · Linux · Windows <span>/</span> MIT</p>
+</div>
+<div class="demo">
+<div class="termhead"><code><span aria-hidden="true">❯</span> englessias resolve</code><span class="lights" aria-hidden="true">● ● ●</span></div>
+<div class="inside">
+<div class="hint">Выберите пример запроса</div>
+<div class="examples" role="group" aria-label="Примеры запросов">
+<button type="button" data-sample="0" aria-pressed="true"><code>события в <b>постхоге</b></code><span>Падеж</span></button>
+<button type="button" data-sample="1" aria-pressed="false"><code>check the <b>post hog</b> events</code><span>Два слова</span></button>
+<button type="button" data-sample="2" aria-pressed="false"><code><b>posthgo</b></code><span>Опечатка</span></button>
+<button type="button" data-sample="3" aria-pressed="false"><code><b>post hoc</b> analysis</code><span>Нет совпадения</span></button>
+</div>
+<div class="hint">Подсказка для агента</div>
+<div class="answer" aria-live="polite" aria-atomic="true">
+<div id="hit"><strong>PostHog</strong> — Product analytics<br><a href="https://posthog.com/docs">https://posthog.com/docs <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></a></div>
+<div id="silent" hidden><strong>{}</strong><br>Агент не получит подсказку.</div>
+</div>
+</div>
+</div>
+</section>
+<section class="band" id="setup"><div class="wrap columns">
+<div><h2>Проверьте на одном слове</h2>
+<p>Все примеры проверены на одной записи без дополнительных вариантов. Для пробы не нужны история чатов или подключение агента.</p>
+<a class="textlink" href="https://github.com/rfc1180/englessias/blob/main/.github/check-glossary.sh">Все десять тестовых фраз <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></a>
+</div>
+<div class="steps">
+<h3>1. Установите программу</h3>
+<p>Скачайте файл из <a href="https://github.com/rfc1180/englessias/releases/latest">GitHub Releases</a> или используйте Go 1.22+.</p>
+<div class="copy"><code>go install github.com/rfc1180/englessias/cmd/englessias@v0.5.0</code><button type="button" data-copy aria-label="Скопировать команду установки"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.65" fill="none"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H3v13h2"/></svg></button></div>
+<h3>2. Проверьте совпадение</h3>
+<p>На macOS или Linux запустите пример в терминале, где доступна команда englessias. Временный словарь удалится после выхода.</p>
+<div class="copy"><code>(
+  set -eu
+  demo_dir=$(mktemp -d)
+  trap 'rm -rf -- "$demo_dir"' EXIT
+  export ENGLESSIAS_HOME="$demo_dir"
+  englessias init
+  englessias remember PostHog --ref https://posthog.com/docs "Product analytics"
+  englessias resolve "check the post hog events" --no-metrics
+  englessias resolve "события в постхоге" --no-metrics
+  englessias resolve "post hoc analysis" --no-metrics
+)</code><button type="button" data-copy aria-label="Скопировать пример"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.65" fill="none"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H3v13h2"/></svg></button></div>
+<h3>3. Подключите агента</h3>
+<p>Проверьте текст подсказки, затем подключите UserPromptSubmit. Исходная фраза сохранится. Агент может передать модели текст подсказки, включая путь к файлу.</p>
+<a class="textlink" href="https://github.com/rfc1180/englessias/blob/main/docs/project-glossary.md#connect-a-local-agent">Настроить Claude Code или Codex CLI <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></a>
+</div></div></section>
+<section class="wrap columns faq"><h2>Что важно знать</h2><div>
+<details open><summary>Как добавить прозвище проекта?</summary><p>Передайте команде <code>remember</code> основное название. Укажите прозвища через <code>--aliases</code>, а существующий файл или ссылку через <code>--ref</code>. Агент увидит, с чего начать поиск.</p></details>
+<details><summary>Словарь распознаёт речь?</summary><p>Словарь работает с текстом после диктовки или набора. Встроены правила для русского и английского языков. Для других языков добавьте варианты названий вручную.</p></details>
+<details><summary>Что делать с ложным совпадением?</summary><p>BlueFin может быть названием сервиса. Если в запросе про рыбу «blue fin tuna» словарь выдаёт подсказку, исключите сочетание со словом tuna. <a href="https://github.com/rfc1180/englessias/blob/main/docs/project-glossary.md#keep-a-project-name-out-of-ordinary-conversation">Проверить пример.</a></p></details>
+<details><summary>Есть ли навык для агента?</summary><p>Короткий навык помогает проверить словарь. Разбирать историю для этого не требуется. Саму программу установите отдельно.</p>
+<div class="copy"><code>npx skills add rfc1180/englessias --skill englessias-project-glossary --project -a codex claude-code</code><button type="button" data-copy aria-label="Скопировать команду установки навыка"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.65" fill="none"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H3v13h2"/></svg></button></div></details>
+</div></section>
+</main>
+<footer class="wrap"><a href="https://github.com/rfc1180/englessias">rfc1180 / englessias</a><a href="https://github.com/rfc1180/englessias/blob/main/LICENSE">MIT</a><a href="https://github.com/rfc1180/englessias/blob/main/SECURITY.md">Приватность</a></footer>
+<div id="status" role="status"></div>
+</body>
+</html>

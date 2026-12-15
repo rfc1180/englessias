@@ -4,6 +4,13 @@ All notable changes to `englessias` are documented here.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-15
+
+### Getting started
+- Try a multilingual project glossary in a temporary directory without reading chat history. The quick skill and the full audit guide are separate.
+- Follow the setup guide for Claude Code or Codex CLI and verify the exact hint your local hook returns.
+- The Windows cache test checks writability using the Windows file attribute. Unix tests still require mode 0600.
+
 ### Added
 - **Multi-Wave Pyramid Discovery (`audit --full`, `--uncovered`, `--control-cues`, `--sample-utterances`, `scan`):**
   - Added full-corpus scanning (`--full` / `--limit 0`), residual gap filtering (`--uncovered` + `coverage_stats`), and checkpointed incremental `englessias scan` (`scan_state.json`, read-only by default, `--advance` / `--save-checkpoint` to persist).

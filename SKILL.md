@@ -1,11 +1,15 @@
 ---
 name: englessias
-description: Run a multi-wave, pyramid-structured discovery of a user's language, dictation, and workspace understanding gaps across AI chats and local tools; iteratively expand via --uncovered until real saturation; produce 5 clean structured outputs (typed lexicon, --ref landmarks, user phrases, dictation/launcher/rules exports, non-lexicon rule fixes); verify zero false positives; wire offline hooks; and maintain via incremental scans and impact tracking.
+description: Audit project vocabulary across authorized local chat sources, build and verify an englessias glossary, or configure a prompt hook for Claude Code, Codex CLI and other agents. Use the project glossary quick start for single-term demonstrations.
 ---
 
 # Agent Playbook (`englessias`) — Multi-Wave Pyramid Discovery to Verified Outputs
 
-Use this playbook whenever a user asks to audit term friction, set up, deeply analyze, or expand `englessias`.
+For a demonstration or a single unfamiliar project name, use the [quick skill](skills/englessias-project-glossary/SKILL.md). Run its temporary example only. It needs no transcripts or agent configuration.
+
+Use the workflow below for an explicitly requested vocabulary audit or persistent setup. Limit all discovery steps to authorized sources, including files, transcripts and application settings. Use a private temporary directory for each run. Substitute that directory for the sample scratch paths throughout.
+
+Check `englessias --help` for `verify` and `scan` before using the full workflow. These require [v0.5.0 or later](https://github.com/rfc1180/englessias/releases). The [integration guide](docs/project-glossary.md) covers both agents, including Codex hook review.
 
 The Go binary (`cmd/englessias`, `internal/*`) is intentionally **generic, zero-dependency, and vendor-agnostic**. All app-specific discovery paths and agent wiring recipes live here in `SKILL.md`.
 
@@ -72,7 +76,7 @@ curl -fsSL https://raw.githubusercontent.com/rfc1180/englessias/main/install.sh 
 Or download from [GitHub Releases](https://github.com/rfc1180/englessias/releases) (`darwin/arm64`, `darwin/amd64`, `linux/amd64`, `linux/arm64`, `windows/amd64`, SHA-256 verified), or build with Go 1.22+:
 
 ```bash
-go install github.com/rfc1180/englessias/cmd/englessias@latest
+go install github.com/rfc1180/englessias/cmd/englessias@v0.5.0
 # or from a local clone:
 make install   # installs to ~/.local/bin/englessias
 ```
@@ -83,10 +87,10 @@ make install   # installs to ~/.local/bin/englessias
 
 A single pass over the top 80 terms routinely misses **70–80%** of a real power-user's domain vocabulary, acronyms, short commands, installed apps, and nested `--ref` landmarks. Run **4 distinct, non-redundant waves** inside an isolated staging directory (`ENGLESSIAS_HOME=/tmp/englessias-staging`) so each wave subtracts what is already covered and digs into a genuinely new layer.
 
-**Never pass `--redact` during local read-only discovery** (otherwise context snippets and correction evidence are hidden; reserve `--redact` strictly for shareable/public Markdown exports).
+Use `--redact` for shareable summaries and inspect the result before sharing. Only inspect unredacted snippets locally when the task requires it and access is authorized.
 
 ### Wave 1 — Broad Map (Full Corpus 6-Signal Census + Input Forensics + Primary Workspace)
-1. **Run full-corpus multi-agent audit** passing every transcript glob that exists locally (including `.jsonl.zst` archives; runs in ~10–15s in parallel):
+1. **Run full-corpus multi-agent audit** passing only authorized transcript globs that exist locally (including `.jsonl.zst` archives; runs in ~10–15s in parallel):
    ```bash
    englessias audit \
      --source "~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl" \
@@ -104,7 +108,7 @@ A single pass over the top 80 terms routinely misses **70–80%** of a real powe
    - `recurring_search_targets` (high-frequency blind-search targets pointing directly to missing `--ref` landmarks or rule gaps)
 
 2. **Layer 2 — Input-Side Forensics (Read-Only, Zero Secrets):**
-   Copy any local SQLite files to `/tmp` or open read-only (`mode=ro`) — never lock live app DBs:
+   Open only approved databases in read-only mode (`mode=ro`). Skip this step when access is out of scope.
    - *Dictation / STT apps:*
      - Wispr Flow: `~/Library/Application Support/Wispr Flow/flow.sqlite` (custom dictionary & recent edit corrections).
      - Spokenly: `~/Library/Preferences/app.spokenly.plist` (`wordReplacements` key — often holds hundreds of real spoken→canonical pairs!).
