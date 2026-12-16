@@ -125,13 +125,19 @@ englessias audit --source './check/**/*.jsonl' --full --lexicon before.json \
 
 ## Русский словарь программиста для диктовки
 
+[Выберите программу для диктовки](https://github.com/rfc1180/englessias/releases/tag/dictation-1). Для Wispr Flow, OpenWhispr, TypeWhisper и VoiceInk есть готовые списки из 40 названий. Устанавливать englessias для этого не нужно.
+
+Если вы диктуете в Claude Code через VoiceMode, [отдельные правила](https://github.com/rfc1180/englessias/releases/download/dictation-1/voicemode-ru-corrections.txt) исправят «пост хог» на PostHog. Перед подключением проверьте замены на своих примерах. Они могут затронуть цитаты и имена файлов.
+
+Когда агенту нужен путь к файлу, можно оставить текст как есть. Например, Инглесиас подскажет `docs/events.md` по словам «события в постхоге», если вы [сохранили эту связь](#попробуйте-без-доступа-к-чатам).
+
 Словарь отличает «кэш в редисе» от «салат с редисом». В первом случае агент получит ссылку на Redis. Во втором подсказки нет. [Проверить свою фразу](https://rfc1180.github.io/englessias/ru/slovar/).
 
 На GitHub можно скачать 40 терминов одним файлом или взять 10 по теме. В каждом наборе есть русские варианты написания и ссылки на документацию.
 
 | Для чего | Что скачать |
 | --- | --- |
-| Диктовка | [Список из 40 названий](https://github.com/rfc1180/englessias/releases/download/v0.7.1/vocab.txt) для приложений с личным словарём |
+| Другие программы для диктовки | [40 названий в текстовом файле](https://github.com/rfc1180/englessias/releases/download/v0.7.1/vocab.txt), по одному в строке |
 | Инструкции или чат с ИИ | [Справочник в Markdown](https://github.com/rfc1180/englessias/releases/download/v0.7.1/glossary.md) с примерами и исключениями |
 | Подсказки по теме | [Данные](https://github.com/rfc1180/englessias/releases/download/v0.7.1/data.tsv) · [Инфраструктура](https://github.com/rfc1180/englessias/releases/download/v0.7.1/infra.tsv) · [Веб-разработка](https://github.com/rfc1180/englessias/releases/download/v0.7.1/web.tsv) · [ИИ](https://github.com/rfc1180/englessias/releases/download/v0.7.1/agents.tsv) |
 | Подсказки englessias | [Общий словарь](https://github.com/rfc1180/englessias/releases/download/v0.7.1/ru-it.tsv) и [контрольные фразы](https://github.com/rfc1180/englessias/releases/download/v0.7.1/checks.txt) |
