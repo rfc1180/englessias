@@ -28,10 +28,10 @@ Above 24,000 bytes in a user message, discovery considers the first 6,000 charac
 
 ## Check availability
 
-Check `command -v englessias`. If missing and installation is authorized, download the matching archive from [GitHub Releases](https://github.com/rfc1180/englessias/releases/tag/v0.7.0) and verify its SHA-256 against `checksums.txt`. With Go 1.22+ you can also install from source.
+Check `command -v englessias`. If missing and installation is authorized, download the matching archive from [GitHub Releases](https://github.com/rfc1180/englessias/releases/tag/v0.7.1) and verify its SHA-256 against `checksums.txt`. With Go 1.22+ you can also install from source.
 
 ```bash
-go install github.com/rfc1180/englessias/cmd/englessias@v0.7.0
+go install github.com/rfc1180/englessias/cmd/englessias@v0.7.1
 # or from a local clone:
 make install   # installs to ~/.local/bin/englessias
 ```
@@ -62,7 +62,7 @@ printf '{"prompt":"подними контейнер в докере"}' | engles
 ```
 Use a known glossary entry in place of the sample. Confirm delivery separately in the selected agent with a harmless request. Check an unrelated prompt, a repeated request and a similar expression with another meaning. Test an explicit opt-out and a question quoting that phrase on synthetic data in isolation. Check each active integration, including any extra retrieval layer. Verify that the opt-out stops retrieval where required. Silence alone cannot establish that. If the check fails or cannot be made, keep that integration off the affected material. Report the gap without silently changing other settings.
 
-In an isolated test of 0.6.0, a known alias still produced a hint after “без словаря” or “не используй словарь”. Do not rely on those phrases to isolate a trial. Use a separate session with the integration disabled and synthetic data.
+In an isolated test of 0.6.0, a known alias still produced a hint after “без словаря” or “не используй словарь”. Version 0.7.0 added support for explicit Russian opt-outs on individual requests. Other integrations can still add context. Use a separate session with the integration disabled and synthetic data.
 
 Only when history use and baseline collection are authorized, run `englessias audit --full --all-turns --save-baseline`. Review read failures before `englessias scan --save-checkpoint`. Keep the study and validation folders out of the live history configuration. If an installation fails, restore only what this run changed from the backup and check the original behavior.
 

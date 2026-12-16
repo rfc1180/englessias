@@ -22,7 +22,7 @@ import (
 	"github.com/rfc1180/englessias/internal/matcher"
 )
 
-var version = "0.7.0"
+var version = "0.7.1"
 
 var errSilentFail = errors.New("silent fail")
 

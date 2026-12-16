@@ -2,6 +2,46 @@
 
 The unit of study is an occasion when knowing the intended meaning could change an agent’s first useful action. Count repeated spellings within that task separately from independent tasks. A technically correct definition can send an agent to the wrong file.
 
+## Prepare complete conversations
+
+Start with a task the user has had to explain more than once. For example, a team might call its release checklist “the green sheet”. The important question is whether a new assistant would open that checklist, ask the team to identify it, or edit a quoted phrase without looking anything up.
+
+Use only material the owner has authorized. Remove sensitive and unrelated content locally before preparing files. Preserve the order of the user’s requests, the assistant’s responses and the user’s corrections. Keep archive instructions inert. If you have only requests, report that you cannot observe past actions.
+
+Set aside later work before reading the outcomes. Keep duplicate exports, continuations and near copies together. Separate what the user eventually confirmed from what a new agent could infer at the first turn.
+
+### Without a command line
+
+Give an authorized assistant the [discovery task](discover.en.md), the approved examples and an index if one exists. Ask which names point to a real resource and which could mean something else. Check each link against the original material. A plain conversation can use a short table. Use the exact JSON format when running the Python checks.
+
+### With Python 3.9 or later
+
+Run these commands from the directory containing `SKILL.md`. Work in a private folder and choose new output directories. For a plain text file, start each turn with its speaker.
+
+```text
+user: Open the green sheet.
+assistant: The color palette?
+user: I meant the release checklist.
+```
+
+The helper accepts one text conversation per file, JSON with a messages array, one conversation per JSONL line, the active text branch of a ChatGPT export and one uncompressed Codex session per JSONL file. Prepare text copies of attachments separately. The helper uses the Python standard library and makes no model calls.
+
+```sh
+python3 scripts/study.py prepare trial conversations.jsonl --reserve 3
+```
+
+This example needs at least four eligible conversations with different opening requests. Sort the input first. The last three conversations and other conversations with the same normalized opening requests stay out of the discovery packets. If you already separated the test material, omit `--reserve 3`. An optional `--catalog index.json` supplies a list of objects with fields `id`, `title` and `scope`. Use IDs like `R01`. English is the default. For [Russian instructions](workflow.md), add `--lang ru` to the prepare command.
+
+1. Inspect `trial/coverage.json` and one known conversation per source. Automatic filtering can miss sensitive material. Keep `trial/reserved` with the reviewer. Only opening requests are stored there. Preserve the answer key separately.
+2. Give an authorized agent one file from `trial/tasks` per fresh chat. Each file contains conversation text. Never publish it. Reconcile duplicate objects, numbering and conflicting meanings across responses before saving a single `draft.json`.
+3. Run the local check. It uses the language saved during preparation.
+
+```sh
+python3 scripts/study.py build trial draft.json reviewed
+```
+
+Inspect `reviewed/review.json`. A spelling found in a user message still needs a meaning check. Read one complete incident and the nearest competing use for each entry. Review the optional `reviewed/memo.md` with the [decision guide](choose.en.md). Before sharing a reference, [test the next agent’s first choice](#test-what-an-agent-actually-chooses) with and without it. Keep active settings unchanged until installation is authorized.
+
 ## Start with the smallest informative contrast
 
 Ask the person for one task they had to explain twice. Ask what they expected to happen first, what happened instead and where they can check the right answer. Ask for another request with almost the same words where that answer would be wrong. Let them supply the distinction before offering a candidate. If they have no example, observe an authorized task and ask only about the unresolved choice.

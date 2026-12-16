@@ -4,6 +4,12 @@ All notable changes to `englessias` are documented here.
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-16
+
+- Keep the English README, skill descriptions and study links in English. Open the Russian guide from the language switcher.
+- Use English by default in the optional Python study tools, including role labels, validation messages and review notes. Pass `--lang ru` to `prepare` for Russian. The build step keeps the language of existing studies.
+- Add an English walkthrough for working with complete conversations. Update the installation and download links in both guides.
+
 ## [0.7.0] - 2026-12-16
 
 - Print an English or Russian agent brief with `englessias study`. Export the complete offline kit into a new directory with `englessias study --out research-kit`, including from a standalone binary.

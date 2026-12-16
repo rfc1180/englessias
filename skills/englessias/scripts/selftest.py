@@ -28,6 +28,7 @@ def test():
             )
             if (res.returncode == 0) != ok:
                 raise RuntimeError("Unexpected command result " + res.stderr[:90])
+            return res
 
         def write(n, v):
             f = root / n
@@ -113,7 +114,17 @@ def test():
             "cases.jsonl",
             "\n".join(json.dumps({"turns": r}, ensure_ascii=False) for r in rows),
         )
-        call("prepare", "trial", "cases.jsonl", "--reserve", "1", "--chars", "15")
+        call(
+            "prepare",
+            "trial",
+            "cases.jsonl",
+            "--reserve",
+            "1",
+            "--chars",
+            "15",
+            "--lang",
+            "ru",
+        )
         summary = read("trial/coverage.json")
         need(
             summary["counts"]
@@ -191,6 +202,30 @@ def test():
             in (root / "book-en/memo.md").read_text(encoding="utf-8"),
             "English memo",
         )
+        need("неизвестный источник" in r["issues"][1]["issue"], "Russian issue")
+        need(
+            "Unknown source" in read("book-en/review.json")["issues"][1]["issue"],
+            "English issue",
+        )
+        write("short.txt", "user: Open the red folder.\nassistant: Which folder?")
+        result = call("prepare", "default", "short.txt")
+        need(
+            "Conversations" in result.stdout
+            and read("default/coverage.json")["lang"] == "en",
+            "default language",
+        )
+        for path in ("default/log.jsonl", "default/tasks/001.txt"):
+            data = (root / path).read_text(encoding="utf-8")
+            need(
+                "user: Open" in data and "assistant: Which" in data,
+                "English throughout",
+            )
+        en_error = call("prepare", "default", "short.txt", ok=False)
+        ru_error = call("prepare", "trial", "short.txt", "--lang", "ru", ok=False)
+        need("Choose a new folder" in en_error.stderr, "English error")
+        need("Укажите новую папку" in ru_error.stderr, "Russian error")
+        held = call("build", "trial", "draft.json", "book", ok=False)
+        need("Укажите новую папку" in held.stderr, "saved language for build")
         write("trial/log.jsonl", "")
         call("build", "trial", "draft.json", "tamper", ok=False)
         write("bad.json", '{"turns":')

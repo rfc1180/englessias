@@ -1,27 +1,25 @@
-**English** · [Русский](README.ru.md) · [Скачать словарь](https://github.com/rfc1180/englessias/releases/download/v0.6.0/ru-it.tsv) · [Demo](https://rfc1180.github.io/englessias/) · [Download](https://github.com/rfc1180/englessias/releases/latest)
+**English** · [Русский](README.ru.md) · [Russian IT dictionary](https://github.com/rfc1180/englessias/releases/download/v0.7.1/ru-it.tsv) · [Demo](https://rfc1180.github.io/englessias/) · [Download](https://github.com/rfc1180/englessias/releases/latest)
 
 # englessias — give Claude Code and Codex CLI the right file on the first prompt
 
 Do you keep pasting the same path into every new chat? Your team calls it “the PostHog spec”. The file is named `docs/events.md`. Save that connection once and [enable the hook](#connect-your-agent). In a new chat, your agent gets the path when you mention PostHog.
 
-englessias is an offline project glossary for AI coding agents. A [local hook](docs/project-glossary.md#connect-a-local-agent) matches project names, aliases and voice dictation errors before the model responds. It leaves your prompt intact. You choose the file, folder or URL for each name.
+englessias is an offline project glossary for Claude Code and Codex CLI. A [local hook](docs/project-glossary.md#connect-a-local-agent) matches nicknames, project aliases and voice dictation errors. It sends the agent a definition and the file path or link you saved for that name. Your original words stay intact.
+
+Start with a single name. No chat history is required. If you already have a collection of examples, you can [build a glossary from selected conversations](#can-your-agent-choose-the-right-first-step).
 
 [Try it without chat history](#try-a-file-and-a-repository-without-sharing-chat-history) · [Compare 120 prompts](.github/benchmarks/README.md) · [Check the token counts](#measure-glossary-text)
 
 | First prompt in a new chat | Hint with the sample glossary below |
 | --- | --- |
 | `check the post hog events` | PostHog → `docs/events.md` |
-| `события в постхоге` | PostHog → the same file |
-| `посмотри репу инглесиас` | englessias → [rfc1180/englessias](https://github.com/rfc1180/englessias) |
+| `open the englessias repo` | englessias → [rfc1180/englessias](https://github.com/rfc1180/englessias) |
+| `события в постхоге` (Russian for “events in PostHog”) | PostHog → `docs/events.md` |
 | `post hoc analysis` | No hint |
-
-**[Инглесиас — словарь проектов для Claude Code и Codex CLI](README.ru.md)**. Как ускорить поиск файлов и не объяснять контекст проекта заново? Укажите путь под привычным названием. Если диктовка превратила PostHog в «пост хог», агент всё равно получит путь.
-
-[Русский словарь программиста для диктовки](README.ru.md#русский-словарь-программиста-для-диктовки) · [Когда подсказки зря тратят токены](README.ru.md#когда-стоит-подключить-инглесиас) · [Экономия токенов](README.ru.md#как-сэкономить-токены-в-новом-чате) · [Как проверить ускорение на своём проекте](README.ru.md#как-проверить-ускорение-на-своём-проекте)
 
 ## When is a glossary worth the setup?
 
-Use the glossary when you already know the file but people refer to it by different names. The agent gets project context on demand, even when “в докере” is the only clue for Docker. A few fixed paths may fit in `AGENTS.md` or `CLAUDE.md`. For an unknown function in a large repository, start with code search. For voice dictation, the hook works on the transcript and leaves the audio to your dictation app.
+Use the glossary when you already know the file but people refer to it by different names. The agent gets project context on demand. For instance, the Russian phrase “в докере” can match Docker. A few fixed paths may fit in `AGENTS.md` or `CLAUDE.md`. For an unknown function in a large repository, start with code search. For voice dictation, the hook works on the transcript and leaves the audio to your dictation app.
 
 In a [120-prompt comparison](.github/benchmarks/README.md), englessias returned the correct link for **35 of 40 Russian variants**. Literal lookup with the same list of aliases and exclusions found **7 of 40**. Both found all 40 exact names. On 40 unrelated prompts, englessias gave **10 unwanted hints** and the alias lookup gave 9. All ten were on ambiguous words. A [question about bitter radishes in Russian](.github/benchmarks/holdout.tsv#L86) triggered Redis. The prompts were synthetic. The test measures link selection without running a model.
 
@@ -29,18 +27,18 @@ In a [120-prompt comparison](.github/benchmarks/README.md), englessias returned 
 
 ## How much context does one name need?
 
-If your project instructions include a whole glossary, you can save tokens by sending just the matching entries. With the [40-term dictionary](https://github.com/rfc1180/englessias/releases/download/v0.5.1/ru-it.tsv), the full Markdown export took **1,802 tokens**. For `события в постхоге` the hook added **34 tokens** with the PostHog documentation link. Repeating it in the same session added zero. A new session got the link again.
+If your project instructions include a whole glossary, you can save tokens by sending just the matching entries. With the [40-term dictionary](https://github.com/rfc1180/englessias/releases/download/v0.7.1/ru-it.tsv), the full Markdown export took **1,802 tokens**. For `события в постхоге` the hook added **34 tokens** with the PostHog documentation link. Repeating it in the same session added zero. A new session got the link again.
 
-In a separate check of [70 test prompts](https://github.com/rfc1180/englessias/releases/download/v0.5.1/checks.txt), each in a fresh session, all 28 prompts that needed a hint got the expected link (32–45 tokens). The remaining 42 got no hint. [Reproduce the counts](#measure-glossary-text). We counted only the text added by the glossary. Total token usage, cost and response time depend on the agent and the task.
+In a separate check of [70 test prompts](https://github.com/rfc1180/englessias/releases/download/v0.7.1/checks.txt), each in a fresh session, all 28 prompts that needed a hint got the expected link (32–45 tokens). The remaining 42 got no hint. [Reproduce the counts](#measure-glossary-text). We counted only the text added by the glossary. Total token usage, cost and response time depend on the agent and the task.
 
-For dictation apps that accept custom vocabulary, download the [word list](https://github.com/rfc1180/englessias/releases/download/v0.5.1/vocab.txt). The [Markdown reference](https://github.com/rfc1180/englessias/releases/download/v0.5.1/glossary.md) also includes spellings and exceptions.
+For dictation apps that accept custom vocabulary, download the [word list](https://github.com/rfc1180/englessias/releases/download/v0.7.1/vocab.txt). The [Markdown reference](https://github.com/rfc1180/englessias/releases/download/v0.7.1/glossary.md) also includes spellings and exceptions.
 
 ## Try a file and a repository without sharing chat history
 
 [Download a binary](https://github.com/rfc1180/englessias/releases/latest) for macOS, Linux or Windows. To install from source with Go 1.22 or later, run this command.
 
 ```sh
-go install github.com/rfc1180/englessias/cmd/englessias@v0.7.0
+go install github.com/rfc1180/englessias/cmd/englessias@v0.7.1
 ```
 
 Run this on macOS or Linux. It creates a temporary file and glossary, removes both on exit and leaves agent settings alone.
@@ -57,7 +55,7 @@ Run this on macOS or Linux. It creates a temporary file and glossary, removes bo
   englessias init
   englessias remember englessias --aliases инглесиас --ref https://github.com/rfc1180/englessias "Project glossary"
   englessias remember PostHog --ref docs/events.md "Product analytics"
-  englessias resolve "посмотри репу инглесиас" --no-metrics
+  englessias resolve "open the englessias repo" --no-metrics
   englessias resolve "события в постхоге" --no-metrics
   englessias resolve "check the post hog events" --no-metrics
   englessias resolve "post hoc analysis" --no-metrics
@@ -92,7 +90,7 @@ gh skill install rfc1180/englessias englessias --agent codex --scope project
 
 ## Can your agent choose the right first step?
 
-Run **englessias study** for a one-page [agent brief](skills/englessias/references/start.md). Run **englessias study --out research-kit** for the complete [offline study kit](skills/englessias/SKILL.md) in a new folder. Both commands work before setup and read no chat history.
+Run **englessias study** for a one-page [agent brief](skills/englessias/references/start.md). Run **englessias study --out research-kit** for the complete [offline study kit](skills/englessias/SKILL.md) in a new folder. Both commands work before setup and read no chat history. The [study instructions](skills/englessias/references/field-study.md#prepare-complete-conversations) and Python tools default to English. For the Russian brief, run `englessias study --lang ru`.
 
 Start with sanitized conversations. An index is optional. The agent can recover local names, previous destinations and the questions that separate two meanings. Optional Python 3.9+ tools prepare whole conversations, reserve later examples and check a draft against what the user actually said. Review the meaning before carrying the short reference into a new chat.
 
@@ -102,7 +100,7 @@ Start with sanitized conversations. An index is optional. The agent can recover 
 
 ## Find missing names in chat history
 
-Which project names did the agent keep searching for? Which dictation errors did you correct? In v0.6.0 you can check selected chats against an earlier vocabulary and replay a draft locally before importing it.
+Which project names did the agent keep searching for? Which dictation errors did you correct? You can check selected chats against an earlier vocabulary and replay a draft locally before importing it.
 
 Use an authorized transcript folder such as `chats` and a UTF-8 file `names.txt` with one name per line. For the second command, supply two complete glossaries and prompts set aside in `check` for validation.
 
@@ -132,7 +130,7 @@ If your agent already knows the path, there may be no time to save. The hook sup
 
 The full `rules-md` export includes aliases and exclusions. The hook applies these locally and sends the matching name, definition and reference with a short advisory. We counted the exported file and the hook's `additionalContext` using the same tokenizer (`o200k_base`). Different models tokenize text differently. No model calls, cache effects or billing data enter this comparison.
 
-Place [ru-it.tsv](https://github.com/rfc1180/englessias/releases/download/v0.5.1/ru-it.tsv) and [checks.txt](https://github.com/rfc1180/englessias/releases/download/v0.5.1/checks.txt) in one directory. From there, run this optional check with Python 3 and `tiktoken` installed. The tokenizer may download its encoding on first use. The CLI itself needs neither Python nor a network connection for matching.
+Place [ru-it.tsv](https://github.com/rfc1180/englessias/releases/download/v0.7.1/ru-it.tsv) and [checks.txt](https://github.com/rfc1180/englessias/releases/download/v0.7.1/checks.txt) in one directory. From there, run this optional check with Python 3 and `tiktoken` installed. The tokenizer may download its encoding on first use. The CLI itself needs neither Python nor a network connection for matching.
 
 ```sh
 python3 - <<'PY'
@@ -263,6 +261,18 @@ With transcript sources configured, `englessias audit --all-turns --html` can su
 - **Environment, `--ref`, guard & hygiene diagnostics (`doctor`, `impact`):** `englessias doctor --check-refs --check-guards` (or `--json`) verifies runtime, config/lexicon integrity, local `--ref` paths on disk, `when:`/`not_when:` guard footguns (self-triggers, self-blocks, unguarded short aliases), `history_sources` globs, and `zstd`; `englessias impact` also surfaces noisy and stale lexicon entries from observed hook telemetry.
 - **Inline memory (opt-in only):** `allow_inline_memory` defaults to `false`. When enabled, start-of-line commands (`remember: X -> Y`, `запомни: X — Y`, `forget term X`) update your lexicon; include `"don't remember"` / `"no lexicon"` / `"не запоминай"` in any prompt to bypass completely.
 - **Generic pre-prompt hook:** `englessias hook --format standard|wrapped|antigravity|auto` runs a fail-open stdin/stdout JSON hook (agent setup matrix in [`SKILL.md`](skills/englessias/SKILL.md)).
+
+</details>
+
+<details>
+<summary>Russian guide · Русский</summary>
+
+[Инглесиас — локальный словарь проектов для Claude Code и Codex CLI](README.ru.md)
+
+- [Как ускорить поиск файлов в новом чате](README.ru.md#как-проверить-ускорение-на-своём-проекте)
+- [Русский словарь программиста для диктовки](README.ru.md#русский-словарь-программиста-для-диктовки)
+- [Как сэкономить токены](README.ru.md#как-сэкономить-токены-в-новом-чате)
+- [Задание для анализа выбранных диалогов](skills/englessias/references/start.ru.md)
 
 </details>
 

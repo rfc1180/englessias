@@ -1,6 +1,6 @@
 ---
 name: englessias-project-glossary
-description: Test an offline project glossary for Claude Code or Codex CLI when voice dictation splits a name or a technical term should point to a file. Try custom vocabulary on typed or transcribed text without reading chats. Русский словарь программиста. Проверить названия проектов после диктовки, опечатки и ошибки раскладки.
+description: Test an offline project glossary for Claude Code or Codex CLI. Match project aliases, typos and voice dictation errors to file paths or docs without reading chat history. Try English and Russian custom vocabulary in a temporary glossary.
 license: MIT
 ---
 
@@ -8,7 +8,7 @@ license: MIT
 
 Start with the smallest example that answers the request. A demo needs only a sample name and a prompt. It does not require access to chat history or changes to agent settings.
 
-Use an available `englessias` executable. If missing, reference the [versioned release](https://github.com/rfc1180/englessias/releases/tag/v0.5.1) or, for an authorized install with Go 1.22+, `go install github.com/rfc1180/englessias/cmd/englessias@v0.5.1`. Check that the installed executable supports the requested commands with `englessias --help`. The skill supplies instructions and the CLI runs separately.
+Use an available `englessias` executable. If missing, reference the [versioned release](https://github.com/rfc1180/englessias/releases/tag/v0.7.1) or, for an authorized install with Go 1.22+, `go install github.com/rfc1180/englessias/cmd/englessias@v0.7.1`. Check that the installed executable supports the requested commands with `englessias --help`. The skill supplies instructions and the CLI runs separately.
 
 ## Try a known example
 
@@ -32,7 +32,7 @@ Both prompts about events should return PostHog with its documentation link. The
 
 ## Russian dictation and keyboard layout
 
-For a Russian request such as “кэш в редисе”, use the [Russian dictionary](https://github.com/rfc1180/englessias/releases/download/v0.5.1/ru-it.tsv) and [test phrases](https://github.com/rfc1180/englessias/releases/download/v0.5.1/checks.txt) in a temporary directory. Run `englessias verify checks.txt --lexicon ru-it.tsv`. Compare a technical phrase and a look-alike such as “салат с редисом”. Keep imports separate from testing because importing can overwrite existing definitions and references.
+For a Russian request such as “кэш в редисе”, use the [Russian dictionary](https://github.com/rfc1180/englessias/releases/download/v0.7.1/ru-it.tsv) and [test phrases](https://github.com/rfc1180/englessias/releases/download/v0.7.1/checks.txt) in a temporary directory. Run `englessias verify checks.txt --lexicon ru-it.tsv`. Compare a technical phrase and a look-alike such as “салат с редисом”. Keep imports separate from testing because importing can overwrite existing definitions and references.
 
 ## Test a project term
 
@@ -46,4 +46,4 @@ printf '%s\n' '{"hook_event_name":"UserPromptSubmit","prompt":"check the post ho
 
 Look for the name and link in `hookSpecificOutput.additionalContext`. Expect `{}` for unrelated text. Distinguish this local output from a live agent receiving it. The CLI adds a hint and leaves the submitted text intact. A connected agent may send that hint to its model.
 
-For a requested persistent setup or chat audit, use the [setup guide for v0.5.1](https://github.com/rfc1180/englessias/blob/v0.5.1/skills/englessias/SKILL.md) with that release. Limit transcript access to authorized sources, preview proposed changes and preserve existing configuration. Report what was tried, what matched and whether anything was installed or enabled.
+For a requested persistent setup or chat audit, use the [setup guide for v0.7.1](https://github.com/rfc1180/englessias/blob/v0.7.1/skills/englessias/SKILL.md) with that release. Limit transcript access to authorized sources, preview proposed changes and preserve existing configuration. Report what was tried, what matched and whether anything was installed or enabled.

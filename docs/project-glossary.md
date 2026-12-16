@@ -6,10 +6,10 @@ Your dictation app typed `check the post hog events`. You meant PostHog. The age
 
 ## Try it without sharing chat history
 
-Use the [v0.5.0 release](https://github.com/rfc1180/englessias/releases/tag/v0.5.0) for your platform. With Go 1.22 or later you can also install the same version from source.
+Use the [v0.7.1 release](https://github.com/rfc1180/englessias/releases/tag/v0.7.1) for your platform. With Go 1.22 or later you can also install the same version from source.
 
 ```sh
-go install github.com/rfc1180/englessias/cmd/englessias@v0.5.0
+go install github.com/rfc1180/englessias/cmd/englessias@v0.7.1
 ```
 
 With `englessias` on your PATH, run the following on macOS or Linux. It uses a temporary glossary, prints the result and removes the sample data on exit. It makes no changes to either agent.

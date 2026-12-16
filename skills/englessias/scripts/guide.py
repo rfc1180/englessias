@@ -7,9 +7,17 @@ import unicodedata
 from pathlib import Path
 
 
-def require(cond, why):
+class StudyError(ValueError):
+    """Known validation message that is safe to show without input data."""
+
+    def __init__(self, english, russian):
+        super().__init__(english)
+        self.russian = russian
+
+
+def require(cond, english, russian):
     if not cond:
-        raise ValueError(why)
+        raise StudyError(english, russian)
 
 
 def read(p):
@@ -43,13 +51,14 @@ def valid(s, n=1200):
     )
 
 
-def check(history, index, draft):
+def check(history, index, draft, lang="en"):
     humans = {}
     for s in history:
         require(
             isinstance(s["id"], str)
             and re.fullmatch(r"[\w.-]{1,60}", s["id"])
             and s["id"] not in humans,
+            "Use a unique ID for each conversation.",
             "Нужны разные номера разговоров",
         )
         human = [
@@ -58,44 +67,57 @@ def check(history, index, draft):
             if t.partition(":")[0].strip().casefold()
             in ("человек", "пользователь", "user", "human")
         ]
-        require(any(human), "Нужны слова человека")
+        require(
+            any(human),
+            "Each conversation needs a user message.",
+            "Нужны слова человека",
+        )
         humans[s["id"]] = human
     if index:
         require(
-            not draft.get("objects"), "При готовом каталоге нельзя создавать свои коды"
+            not draft.get("objects"),
+            "Use existing IDs when a catalog is supplied.",
+            "При готовом каталоге нельзя создавать свои коды",
         )
     cat = index or draft.get("objects", [])
     require(
         isinstance(cat, list) and isinstance(draft.get("cards"), list),
+        "Check the data format.",
         "Проверьте формат данных",
     )
     ref = {}
     for r in cat:
         require(
             set(r) == {"id", "title", "scope"},
-            "Catalog records must contain only id, title and scope",
+            "Catalog records must contain only id, title and scope.",
+            "В записи каталога нужны только id, title и scope.",
         )
         require(
             re.fullmatch(r"R[0-9]{1,8}", r["id"])
             and r["id"] not in ref
             and valid(r["title"], 120)
             and valid(r["scope"], 350),
+            "Check the catalog and its IDs.",
             "Проверьте каталог и его коды",
         )
         ref[r["id"]] = r
     ready = []
     problems = []
     clashes = {}
+
+    def issue(number, english, russian):
+        problems.append(
+            {"number": number, "issue": russian if lang == "ru" else english}
+        )
+
     for i, c in enumerate(draft["cards"], 1):
-
-        def issue(err):
-            problems.append({"number": i, "issue": err})
-
         if not isinstance(c, dict) or not all(
             isinstance(c.get(k), list) and c[k] and all(valid(z, 70) for z in c[k])
             for k in ("names", "basis", "to")
         ):
-            issue("пустой список или неверный формат")
+            issue(
+                i, "Empty list or invalid format.", "пустой список или неверный формат"
+            )
             continue
         to = c["to"]
         ids = c["basis"]
@@ -104,23 +126,31 @@ def check(history, index, draft):
             or not set(to) <= ref.keys()
             or not set(ids) <= humans.keys()
         ):
-            issue("неизвестный источник или объект")
+            issue(i, "Unknown source or object.", "неизвестный источник или объект")
             continue
         if not valid(c.get("cue")) or (c.get("ask") and not valid(c["ask"], 400)):
-            issue("проверьте условие и вопрос")
+            issue(
+                i,
+                "Check the condition and clarifying question.",
+                "проверьте условие и вопрос",
+            )
             continue
         if len(to) > 1 and not all(
             re.search(r"\b" + re.escape(t) + r"\b", c["cue"]) for t in to
         ):
-            problems.append(
-                dict(number=i, issue="проверьте, что видно различие между адресами")
+            issue(
+                i,
+                "Explain how to distinguish the destinations.",
+                "проверьте, что видно различие между адресами",
             )
         words = [u for v in ids for u in humans[v]]
         names = [t for t in c["names"] if contains(words, t)]
         if len(names) < len(c["names"]):
+            skipped = len(c["names"]) - len(names)
             issue(
-                "отложены неподтверждённые формы, всего "
-                + str(len(c["names"]) - len(names))
+                i,
+                f"Unverified spellings set aside: {skipped}",
+                f"отложены неподтверждённые формы, всего {skipped}",
             )
         if not names:
             continue
@@ -142,11 +172,10 @@ def check(history, index, draft):
     for i, c in ready:
         bad = [v for v in c["names"] if len(clashes[norm(v)]) > 1]
         if bad:
-            problems.append(
-                dict(
-                    number=i,
-                    issue="разные адреса одного названия, различите их в общей записи",
-                )
+            issue(
+                i,
+                "Group conflicting destinations for the same name in one entry.",
+                "разные адреса одного названия, различите их в общей записи",
             )
             c["names"] = [n for n in c["names"] if n not in bad]
         if c["names"]:
@@ -154,7 +183,7 @@ def check(history, index, draft):
     return keep, problems
 
 
-def render(cards, lang="ru"):
+def render(cards, lang="en"):
     prefix = "If ambiguous — " if lang == "en" else "Если неясно — "
     return "\n".join(
         " · ".join(
