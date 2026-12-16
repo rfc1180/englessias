@@ -40,7 +40,7 @@ For dictation apps that accept custom vocabulary, download the [word list](https
 [Download a binary](https://github.com/rfc1180/englessias/releases/latest) for macOS, Linux or Windows. To install from source with Go 1.22 or later, run this command.
 
 ```sh
-go install github.com/rfc1180/englessias/cmd/englessias@v0.6.0
+go install github.com/rfc1180/englessias/cmd/englessias@v0.7.0
 ```
 
 Run this on macOS or Linux. It creates a temporary file and glossary, removes both on exit and leaves agent settings alone.
@@ -89,6 +89,16 @@ The optional [full audit guide](skills/englessias/SKILL.md) finds recurring term
 ```sh
 gh skill install rfc1180/englessias englessias --agent codex --scope project
 ```
+
+## Can your agent choose the right first step?
+
+Run **englessias study** for a one-page [agent brief](skills/englessias/references/start.md). Run **englessias study --out research-kit** for the complete [offline study kit](skills/englessias/SKILL.md) in a new folder. Both commands work before setup and read no chat history.
+
+Start with sanitized conversations. An index is optional. The agent can recover local names, previous destinations and the questions that separate two meanings. Optional Python 3.9+ tools prepare whole conversations, reserve later examples and check a draft against what the user actually said. Review the meaning before carrying the short reference into a new chat.
+
+> Find one task I repeatedly have to explain. Use only these examples and the current project index. Hide my corrections until you have chosen the first action. Try a similar request where that action would be wrong. Show what to keep, what to reject and how you know. Leave my settings alone.
+
+[Run a paired test](skills/englessias/references/field-study.md#test-what-an-agent-actually-chooses) on fictional tasks or your own sanitized examples. A change in suggested text and a change in the agent’s choice are measured separately.
 
 ## Find missing names in chat history
 

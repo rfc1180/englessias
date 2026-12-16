@@ -2,6 +2,7 @@ package matcher_test
 
 import (
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -1067,5 +1068,20 @@ func Test14_EverydayRuTypoShieldAndSoftSignAdjNotWhen(t *testing.T) {
 	}
 	if !containsStr(hitTerms(mShield, "проверь хост бикет"), "BiketHost") {
 		t.Errorf("exact mention of synthetic alias 'бикет' should still match BiketHost")
+	}
+}
+
+func TestRepeatedSplitWordsPreserveExplanations(t *testing.T) {
+	m := matcher.New([]lexicon.TermEntry{
+		{Term: "ZorZor", Meaning: "Double"},
+		{Term: "ZorZorZor", Meaning: "Triple", When: []string{"orange"}},
+		{Term: "ZorNim", Meaning: "Boundary"},
+	}, []string{"en"})
+	for _, prefix := range []string{"", "orange "} {
+		short, trace := m.MatchPromptExplain(prefix+"zor zor zor nim", 5)
+		long, detail := m.MatchPromptExplain(prefix+strings.Repeat("zor ", 40)+"nim", 5)
+		if len(short) < 2 || len(trace) < 3 || !reflect.DeepEqual(short, long) || !reflect.DeepEqual(trace, detail) {
+			t.Fatalf("prefix %q: short %v / %v, long %v / %v", prefix, short, trace, long, detail)
+		}
 	}
 }

@@ -49,6 +49,11 @@ jobs:
           go build -o "$BIN" ./cmd/englessias
           export ENGLESSIAS_HOME="${RUNNER_TEMP}/englessias_ci"
           "$BIN" --version
+          "$BIN" study --out "$RUNNER_TEMP/skill-export"
+          cmp skills/englessias/SKILL.md "$RUNNER_TEMP/skill-export/SKILL.md"
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            python3 -B "$RUNNER_TEMP/skill-export/scripts/selftest.py"
+          fi
           "$BIN" init --with-demo
           "$BIN" doctor --json
           "$BIN" resolve "подними контейнер в докере и проверь пост гре" --explain --no-metrics

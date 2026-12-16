@@ -4,6 +4,14 @@ All notable changes to `englessias` are documented here.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-16
+
+- Print an English or Russian agent brief with `englessias study`. Export the complete offline kit into a new directory with `englessias study --out research-kit`, including from a standalone binary.
+- Prepare selected, sanitized conversations with optional standard-library Python tools. Keep whole chats aside, review nicknames against user messages and preserve dates, defaults and clarifying questions in a draft for the next session.
+- Compare the agent's first choices on paired tasks. The examples use fictional data and require no access to private chats.
+- Honor explicit Russian dictionary opt-outs such as “без словаря, …” and “не используй словарь” for hints and inline memory. The next request remains independent.
+- Skip repeated word pairs and triples in long pastes and narrow Russian suffix checks while preserving their order.
+
 ## [0.6.0] - 2026-12-15
 
 - See how many chat files were accepted, skipped, incomplete or unreadable per source. Full audits read longer streams and separate scheduled runs from manually started tasks in mixed chats.

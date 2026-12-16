@@ -805,6 +805,11 @@ func (m *Matcher) matchPrompt(text string, maxHits int, explain bool) ([]MatchHi
 	for _, n := range []int{2, 3} {
 		for i := 0; i <= len(flatWords)-n; i++ {
 			chunk := flatWords[i : i+n]
+			// Consecutive identical windows have the same text and context.
+			// Repeating them cannot change a best hit or rejection reason.
+			if i > 0 && slices.Equal(chunk, flatWords[i-1:i+n-1]) {
+				continue
+			}
 			src := strings.Join(chunk, " ")
 			if !slices.ContainsFunc(chunk, func(w string) bool { return !linguistics.IsCommonWord(w, m.languages) }) {
 				continue

@@ -83,10 +83,29 @@ var latinFoldMap = func() map[rune]string {
 	return m
 }()
 
+func basicLower(text string) bool {
+	for _, r := range text {
+		if r < utf8.RuneSelf {
+			if 'A' <= r && r <= 'Z' {
+				return false
+			}
+		} else if r < 'а' || r > 'я' {
+			// Includes ё, combining marks and non-Russian scripts.
+			return false
+		}
+	}
+	return true
+}
+
 // NormalizeText performs NFD->NFC folding (including macOS Cyrillic й/ё), lowercasing, and ё->е folding.
 func NormalizeText(text string) string {
 	if text == "" || IsASCII(text) {
 		return strings.ToLower(text)
+	}
+	// Most internal calls are on already normalized tokens. A mixed word
+	// containing only lowercase basic Cyrillic and ASCII needs no folding.
+	if basicLower(text) {
+		return text
 	}
 	runes := []rune(text)
 	var b strings.Builder
@@ -216,15 +235,15 @@ func IsCommonVerbOrWord(word string, languages []string) bool {
 var RuGluePrefixes = strings.Fields("во в со с ко к на по об о из от до у")
 
 var (
-	ruNounEndings           = strings.Fields("иями ями ами ого его ому ему ыми ими ою ею ой ей ом ем ов ев ам ям ах ях ия ие ий ию ии ый ая яя ое ее ые у ю а я е и ы о ь")
-	ruShortNounCaseEndings  = WordSet("а я у ю е и ы о ой ей ом ем ов ев ам ям ами ями ах ях")
-	ruVerbEndings           = strings.Fields("ировать ировал ировала ировали ируем ирует ируй овать овал овала овали уем ует уй ывать ывал ывала ывали ываю ывает ываем ивать ивал ивала ивали иваю ивает иваем нуть нула нули нул нем нет ни нешь айте уйте йте ьте ите ать ять ить еть ала али ал ила или ил ела ели ел аем ает аешь ают аю ай им ит ишь ят ат ем ет ешь енный анный ена ено ены ен ана ано аны ан")
-	ruReflexiveEndings = []string{"ся", "сь"}
-	ruVerbPrefixes     = strings.Fields("пере под раз рас про при от за до вы по об на с")
-	ruAdjCases         = strings.Fields("ого его ому ему ыми ими ою ею ый ий ой ей ая яя ое ее ые ие ую юю ым им ом ем ых их")
-	ruDimShkaEndings   = strings.Fields("шками шкам шках шкой шкою шка шку шки шке шек")
-	ruDimIkEndings     = strings.Fields("иками икам иках иком иков ика ику ики ике ик")
-	ruDimChikEndings   = strings.Fields("чиками чикам чиках чиком чиков чика чику чики чике чик")
+	ruNounEndings          = strings.Fields("иями ями ами ого его ому ему ыми ими ою ею ой ей ом ем ов ев ам ям ах ях ия ие ий ию ии ый ая яя ое ее ые у ю а я е и ы о ь")
+	ruShortNounCaseEndings = WordSet("а я у ю е и ы о ой ей ом ем ов ев ам ям ами ями ах ях")
+	ruVerbEndings          = strings.Fields("ировать ировал ировала ировали ируем ирует ируй овать овал овала овали уем ует уй ывать ывал ывала ывали ываю ывает ываем ивать ивал ивала ивали иваю ивает иваем нуть нула нули нул нем нет ни нешь айте уйте йте ьте ите ать ять ить еть ала али ал ила или ил ела ели ел аем ает аешь ают аю ай им ит ишь ят ат ем ет ешь енный анный ена ено ены ен ана ано аны ан")
+	ruReflexiveEndings     = []string{"ся", "сь"}
+	ruVerbPrefixes         = strings.Fields("пере под раз рас про при от за до вы по об на с")
+	ruAdjCases             = strings.Fields("ого его ому ему ыми ими ою ею ый ий ой ей ая яя ое ее ые ие ую юю ым им ом ем ых их")
+	ruDimShkaEndings       = strings.Fields("шками шкам шках шкой шкою шка шку шки шке шек")
+	ruDimIkEndings         = strings.Fields("иками икам иках иком иков ика ику ики ике ик")
+	ruDimChikEndings       = strings.Fields("чиками чикам чиках чиком чиков чика чику чики чике чик")
 
 	ruDerivAdjBases = []struct {
 		base               string
@@ -264,8 +283,8 @@ var (
 			if wLen < 6 || IsASCII(w) {
 				continue
 			}
-			cutRuEndings(w, wLen, ruNounEndings, 5, func(base, _ string) { stems[base] = true })
-			cutRuEndings(w, wLen, ruAdjCases, 5, func(base, _ string) { stems[base] = true })
+			cutRuEndings(w, wLen, ruNounBuckets, 5, func(base, _ string) { stems[base] = true })
+			cutRuEndings(w, wLen, ruAdjBuckets, 5, func(base, _ string) { stems[base] = true })
 		}
 		return stems
 	})
@@ -325,8 +344,32 @@ func stripRuPrefixes(root string, minRem int, yield func(string)) {
 	}
 }
 
-func cutRuEndings(w string, wLen int, endings []string, minStem int, fn func(base, end string)) {
+// A suffix must share the last byte with the token. Keep the original
+// precedence inside a bucket and still compare the complete suffix.
+type endingBuckets [256][]string
+
+func bucketEndings(endings []string) *endingBuckets {
+	var b endingBuckets
 	for _, end := range endings {
+		last := end[len(end)-1]
+		b[last] = append(b[last], end)
+	}
+	return &b
+}
+
+var (
+	ruNounBuckets    = bucketEndings(ruNounEndings)
+	ruAdjBuckets     = bucketEndings(ruAdjCases)
+	ruVerbBuckets    = bucketEndings(ruVerbEndings)
+	ruDimShkaBuckets = bucketEndings(ruDimShkaEndings)
+	ruDimIkBuckets   = bucketEndings(ruDimIkEndings)
+)
+
+func cutRuEndings(w string, wLen int, endings *endingBuckets, minStem int, fn func(base, end string)) {
+	if w == "" || wLen <= minStem {
+		return
+	}
+	for _, end := range endings[w[len(w)-1]] {
 		if base, ok := strings.CutSuffix(w, end); ok && wLen-utf8.RuneCountInString(end) >= minStem {
 			fn(base, end)
 		}
@@ -354,7 +397,7 @@ func (ruPack) StemFromEnd(w string) []string {
 		}
 	}
 	stripVerbBase := func(bw string) (matched bool) {
-		cutRuEndings(bw, utf8.RuneCountInString(bw), ruVerbEndings, 3, func(root, end string) {
+		cutRuEndings(bw, utf8.RuneCountInString(bw), ruVerbBuckets, 3, func(root, end string) {
 			matched = true
 			add(root)
 			if lr, _ := utf8.DecodeLastRuneInString(root); (strings.HasPrefix(end, "и") || strings.HasPrefix(end, "е") || end == "ят" || end == "йте") && strings.ContainsRune("аеоуяэ", lr) {
@@ -363,7 +406,7 @@ func (ruPack) StemFromEnd(w string) []string {
 		})
 		return matched
 	}
-	cutRuEndings(w, wLen, ruNounEndings, 3, func(base, _ string) {
+	cutRuEndings(w, wLen, ruNounBuckets, 3, func(base, _ string) {
 		add(base)
 		if lr, sz := utf8.DecodeLastRuneInString(base); utf8.RuneCountInString(base) >= 4 && (lr == 'с' || lr == 'з') {
 			add(base[:len(base)-sz])
@@ -384,10 +427,10 @@ func (ruPack) StemFromEnd(w string) []string {
 		}
 	}
 	if strings.Contains(w, "ш") {
-		cutRuEndings(w, wLen, ruDimShkaEndings, 3, func(base, _ string) { add(base) })
+		cutRuEndings(w, wLen, ruDimShkaBuckets, 3, func(base, _ string) { add(base) })
 	}
 	if strings.Contains(w, "ик") {
-		cutRuEndings(w, wLen, ruDimIkEndings, 4, func(base, _ string) { add(base) })
+		cutRuEndings(w, wLen, ruDimIkBuckets, 4, func(base, _ string) { add(base) })
 	}
 	hadVerb := stripVerbBase(w)
 	if wLen >= 6 {
@@ -432,7 +475,7 @@ func RuAspectVerbStems(word string) []string {
 		}
 	}
 	stripPrefixedVerb := func(bw string) {
-		cutRuEndings(bw, utf8.RuneCountInString(bw), ruVerbEndings, 3, func(root, end string) {
+		cutRuEndings(bw, utf8.RuneCountInString(bw), ruVerbBuckets, 3, func(root, end string) {
 			stripRuPrefixes(root, 3, add)
 			if lr, _ := utf8.DecodeLastRuneInString(root); (strings.HasPrefix(end, "и") || strings.HasPrefix(end, "е") || end == "ят" || end == "йте") && strings.ContainsRune("аеоуяэ", lr) {
 				stripRuPrefixes(root+"й", 3, add)
@@ -482,7 +525,7 @@ func (ruPack) IsCommonVerb(w string) bool {
 	for _, bw := range bases {
 		bwLen := utf8.RuneCountInString(bw)
 		var cands []string
-		cutRuEndings(bw, bwLen, ruVerbEndings, 2, func(root, _ string) { cands = append(cands, root) })
+		cutRuEndings(bw, bwLen, ruVerbBuckets, 2, func(root, _ string) { cands = append(cands, root) })
 		if bwLen >= 5 {
 			if lr, sz := utf8.DecodeLastRuneInString(bw); lr == 'и' || lr == 'ь' || lr == 'у' || lr == 'ю' {
 				cands = append(cands, bw[:len(bw)-sz])

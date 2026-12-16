@@ -708,3 +708,35 @@ func TestMetricsAgentAndMatchTriggersInImpact(t *testing.T) {
 		t.Fatalf("impact markdown missing agents or triggers:\n%s", md)
 	}
 }
+
+func TestDictionaryDirectiveSkipsHintsAndMemory(t *testing.T) {
+	root := setupDemoDir(t)
+	cfg, err := config.Load(root, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.AllowInlineMemory = true
+	if _, err := config.Save(cfg, root); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(lexicon.Path(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		"без словаря, проверь Docker",
+		"запомни: Лагуна — учебная карточка. Без словаря.",
+		"убери из словаря Docker. Не используй словарь.",
+	} {
+		if result := hooks.ResolvePrompt(q, "", 0, root, false); result.Stage != "opt_out" || result.MemoryAction != "" || result.AdditionalContext != "" {
+			t.Fatalf("opt-out failure: %+v", result)
+		}
+	}
+	after, err := os.ReadFile(lexicon.Path(root))
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("glossary modified after opt-out")
+	}
+	if result := hooks.ResolvePrompt("проверь Docker", "", 0, root, false); result.Stage != "stage1_hit" {
+		t.Fatal("next request stayed muted")
+	}
+}

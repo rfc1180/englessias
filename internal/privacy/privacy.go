@@ -33,6 +33,11 @@ func containsFoldASCII(s, sub string) bool {
 }
 
 var (
+	// Recognize the Russian directive as a separate clause. A mention
+	// inside a sentence, such as a question about parsing, is not a command.
+	getDictionaryDirective = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)(?:^|[,:;.!?—–\n])[\s\p{Zs}]*(?:пожалуйста[,\s\p{Zs}]+)?(?:без[\s\p{Zs}]+словаря|не[\s\p{Zs}]+используй[\s\p{Zs}]+словарь)[\t\p{Zs}]*(?:$|[,:;.!—–\r\n-])`)
+	})
 	getOptOutRe = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`(?i)(?:(?:^|[^\p{L}\p{N}_])(?:не\s+запоминай|не\s+сохраняй|no\s+lexicon)(?:[^\p{L}\p{N}_]|$)|(?:^|[^\p{L}\p{N}_])(?:do\s+not\s+remember|don'?t\s+remember)\s+(?:this|that|it|term|lexicon)(?:[^\p{L}\p{N}_]|$)|^\s*(?:do\s+not\s+remember|don'?t\s+remember)(?:\s*[:!.,]|$))`)
 	})
@@ -77,8 +82,11 @@ func phoneHasCleanBoundary(s string, start int) bool {
 // IsOptOut returns true when the prompt explicitly opts out of lexicon/memory for this turn.
 func IsOptOut(text string) bool {
 	low := strings.ToLower(text)
+	if strings.Contains(low, "словар") && getDictionaryDirective().MatchString(text) {
+		return true
+	}
 	if !strings.Contains(low, "запомин") && !strings.Contains(low, "сохран") &&
-		!strings.Contains(low, "remember") && !strings.Contains(low, "no lexicon") {
+		!strings.Contains(low, "remember") && !strings.Contains(low, "lexicon") {
 		return false
 	}
 	return getOptOutRe().MatchString(text)

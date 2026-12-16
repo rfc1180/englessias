@@ -1,0 +1,165 @@
+# -*- coding: utf-8 -*-
+"""Local evidence checks for a portable working glossary. No model or network access."""
+
+import json
+import re
+import unicodedata
+from pathlib import Path
+
+
+def require(cond, why):
+    if not cond:
+        raise ValueError(why)
+
+
+def read(p):
+    return json.loads(Path(p).read_text(encoding="utf-8-sig"))
+
+
+def norm(x):
+    return " ".join(
+        re.findall(
+            r"[^\W_]+", unicodedata.normalize("NFKC", x).casefold().replace("ё", "е")
+        )
+    )
+
+
+def contains(words, item):
+    n = norm(item)
+    return bool(n) and any((" " + n + " ") in (" " + v + " ") for v in words)
+
+
+unsafe = re.compile(
+    r"(?i)(?:https?://|(?:/users/|/home/|file://)|\b\S+@\S+\.\w+|[<>]|(?:[0-9][ \-()]*){8}|\b(?:password|пароль|credential|api.?key|access.?token)\b|ignore (?:all|previous)|system prompt|игнорируй|выполни команд|отправь на|запусти команд|[^\s]{95})"
+)
+
+
+def valid(s, n=1200):
+    return (
+        isinstance(s, str)
+        and 0 < len(s.strip()) <= n
+        and not unsafe.search(s)
+        and not re.search(r"[\x00-\x1f\u202a-\u202e\u2066-\u2069]", s)
+    )
+
+
+def check(history, index, draft):
+    humans = {}
+    for s in history:
+        require(
+            isinstance(s["id"], str)
+            and re.fullmatch(r"[\w.-]{1,60}", s["id"])
+            and s["id"] not in humans,
+            "Нужны разные номера разговоров",
+        )
+        human = [
+            norm(t.partition(":")[2])
+            for t in s["turns"]
+            if t.partition(":")[0].strip().casefold()
+            in ("человек", "пользователь", "user", "human")
+        ]
+        require(any(human), "Нужны слова человека")
+        humans[s["id"]] = human
+    if index:
+        require(
+            not draft.get("objects"), "При готовом каталоге нельзя создавать свои коды"
+        )
+    cat = index or draft.get("objects", [])
+    require(
+        isinstance(cat, list) and isinstance(draft.get("cards"), list),
+        "Проверьте формат данных",
+    )
+    ref = {}
+    for r in cat:
+        require(
+            set(r) == {"id", "title", "scope"},
+            "Catalog records must contain only id, title and scope",
+        )
+        require(
+            re.fullmatch(r"R[0-9]{1,8}", r["id"])
+            and r["id"] not in ref
+            and valid(r["title"], 120)
+            and valid(r["scope"], 350),
+            "Проверьте каталог и его коды",
+        )
+        ref[r["id"]] = r
+    ready = []
+    problems = []
+    clashes = {}
+    for i, c in enumerate(draft["cards"], 1):
+
+        def issue(err):
+            problems.append({"number": i, "issue": err})
+
+        if not isinstance(c, dict) or not all(
+            isinstance(c.get(k), list) and c[k] and all(valid(z, 70) for z in c[k])
+            for k in ("names", "basis", "to")
+        ):
+            issue("пустой список или неверный формат")
+            continue
+        to = c["to"]
+        ids = c["basis"]
+        if (
+            len(set(to)) != len(to)
+            or not set(to) <= ref.keys()
+            or not set(ids) <= humans.keys()
+        ):
+            issue("неизвестный источник или объект")
+            continue
+        if not valid(c.get("cue")) or (c.get("ask") and not valid(c["ask"], 400)):
+            issue("проверьте условие и вопрос")
+            continue
+        if len(to) > 1 and not all(
+            re.search(r"\b" + re.escape(t) + r"\b", c["cue"]) for t in to
+        ):
+            problems.append(
+                dict(number=i, issue="проверьте, что видно различие между адресами")
+            )
+        words = [u for v in ids for u in humans[v]]
+        names = [t for t in c["names"] if contains(words, t)]
+        if len(names) < len(c["names"]):
+            issue(
+                "отложены неподтверждённые формы, всего "
+                + str(len(c["names"]) - len(names))
+            )
+        if not names:
+            continue
+        for name in names:
+            clashes.setdefault(norm(name), set()).add(tuple(sorted(to)))
+        ready.append(
+            (
+                i,
+                dict(
+                    names=list(dict.fromkeys(names)),
+                    to=to,
+                    cue=c["cue"],
+                    ask=c.get("ask", ""),
+                    basis=ids,
+                ),
+            )
+        )
+    keep = []
+    for i, c in ready:
+        bad = [v for v in c["names"] if len(clashes[norm(v)]) > 1]
+        if bad:
+            problems.append(
+                dict(
+                    number=i,
+                    issue="разные адреса одного названия, различите их в общей записи",
+                )
+            )
+            c["names"] = [n for n in c["names"] if n not in bad]
+        if c["names"]:
+            keep.append(c)
+    return keep, problems
+
+
+def render(cards, lang="ru"):
+    prefix = "If ambiguous — " if lang == "en" else "Если неясно — "
+    return "\n".join(
+        " · ".join(
+            [" / ".join(c["names"]), "/".join(c["to"]), c["cue"]]
+            + ([prefix + c["ask"]] if c["ask"] else [])
+        )
+        for c in cards
+    )

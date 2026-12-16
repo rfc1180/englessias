@@ -54,9 +54,11 @@ jobs:
           cp LICENSE README.md README.ru.md LINGUISTICS.md CHANGELOG.md SECURITY.md CONTRIBUTING.md "$STAGE/"
           mkdir -p "$STAGE/docs"
           cp docs/project-glossary.md "$STAGE/docs/"
-          for skill in englessias englessias-project-glossary; do
-            install -Dm644 "skills/$skill/SKILL.md" "$STAGE/skills/$skill/SKILL.md"
-          done
+          install -Dm644 skills/englessias-project-glossary/SKILL.md "$STAGE/skills/englessias-project-glossary/SKILL.md"
+          go list -f '{{range .EmbedFiles}}{{println .}}{{end}}' ./skills > study-files.txt
+          while IFS= read -r file; do
+            install -Dm644 "skills/$file" "$STAGE/skills/$file"
+          done < study-files.txt
           if [ "${{ matrix.archive }}" = "zip" ]; then
             (cd "$STAGE" && zip -q -r "../../dist/englessias_${VERSION}_${GOOS}_${GOARCH}.zip" .)
           else
@@ -101,9 +103,10 @@ jobs:
           bash .github/check-glossary.sh "$RUNNER_TEMP/smoke/englessias"
           export ENGLESSIAS_HOME="$RUNNER_TEMP/smoke-home"
           "$RUNNER_TEMP/smoke/englessias" verify dist/checks.txt --lexicon dist/ru-it.tsv
-          for skill in englessias englessias-project-glossary; do
-            cmp "skills/$skill/SKILL.md" "$RUNNER_TEMP/smoke/skills/$skill/SKILL.md"
-          done
+          cmp skills/englessias-project-glossary/SKILL.md "$RUNNER_TEMP/smoke/skills/englessias-project-glossary/SKILL.md"
+          "$RUNNER_TEMP/smoke/englessias" study --out "$RUNNER_TEMP/embedded-study"
+          diff -r "$RUNNER_TEMP/embedded-study" "$RUNNER_TEMP/smoke/skills/englessias"
+          python3 -B "$RUNNER_TEMP/embedded-study/scripts/selftest.py"
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
