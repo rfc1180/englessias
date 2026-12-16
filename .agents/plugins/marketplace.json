@@ -1,0 +1,20 @@
+{
+  "name": "englessias",
+  "interface": {
+    "displayName": "Englessias"
+  },
+  "plugins": [
+    {
+      "name": "project-glossary",
+      "source": {
+        "source": "local",
+        "path": "./plugins/project-glossary"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

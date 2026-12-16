@@ -1,0 +1,19 @@
+{
+  "name": "project-glossary",
+  "version": "1.0.0",
+  "description": "Find a file or code symbol by its team nickname. Check project aliases in English or Russian without reading chat history.",
+  "author": {
+    "name": "rfc1180",
+    "url": "https://github.com/rfc1180"
+  },
+  "homepage": "https://github.com/rfc1180/englessias/tree/main/plugins/project-glossary",
+  "repository": "https://github.com/rfc1180/englessias",
+  "license": "MIT",
+  "keywords": [
+    "project-glossary",
+    "code-navigation",
+    "project-aliases",
+    "russian"
+  ],
+  "icon": "./assets/icon.png"
+}

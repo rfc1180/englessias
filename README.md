@@ -72,6 +72,8 @@ The first lookup returns the repository URL. The next two return the file path, 
 
 ## Connect your agent
 
+**Find code by a business term.** The [Project Glossary plugin for Claude Code and Codex CLI](plugins/project-glossary#install-from-github) works without the englessias CLI. Give the agent a small [domain dictionary](plugins/project-glossary/skills/find-project-file/examples/project-glossary.tsv). Ask where “green return” lives. The agent can check that `returns.md` still mentions `MarkReturnCleared` and skip the match when you ask about printing a label. The plugin uses mappings you provide and runs on request.
+
 Follow the [Claude Code and Codex CLI setup guide](docs/project-glossary.md#connect-a-local-agent) to preview the hook, add a `UserPromptSubmit` handler and check delivery. Codex requires a hook review. The [BlueFin example](docs/project-glossary.md#keep-a-project-name-out-of-ordinary-conversation) shows how to suppress a false match.
 
 To let an agent run the example for you, add the [quick skill](skills/englessias-project-glossary/SKILL.md) to the current project. Install the CLI separately.

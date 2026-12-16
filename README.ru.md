@@ -72,6 +72,8 @@ go install github.com/rfc1180/englessias/cmd/englessias@v0.7.1
 
 ## Подключение к агенту
 
+**Как найти код по словам команды.** [Расширение для Claude Code и Codex CLI](plugins/project-glossary#install-from-github) работает по запросу. Ему достаточно [таблицы с названиями и путями](plugins/project-glossary/skills/find-project-file/examples/project-glossary.tsv). В примере «зелёный возврат» ведёт к `MarkReturnCleared` в `returns.md`, а «зелёный возврат на макете» не даёт совпадения. Для этой проверки устанавливать программу не нужно.
+
 [Инструкция для Claude Code и Codex CLI](docs/project-glossary.md#connect-a-local-agent) показывает, как передать подсказку агенту и проверить доставку. Сначала проверьте вывод программы. Затем настройте `UserPromptSubmit` и подтвердите подключение в Codex.
 
 Для короткой пробы можно установить [навык](skills/englessias-project-glossary/SKILL.md) в текущий проект. Сама программа устанавливается отдельно.
