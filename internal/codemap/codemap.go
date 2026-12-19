@@ -106,6 +106,9 @@ var genericNames = map[string]bool{
 	"report": true, "status": true, "version": true, "help": true, "usage": true,
 	"close": true, "open": true, "reset": true, "update": true, "delete": true, "remove": true,
 	"create": true, "apply": true, "render": true, "print": true, "encode": true, "decode": true,
+	"route": true, "page": true, "layout": true, "loading": true, "template": true, "middleware": true,
+	"post": true, "put": true, "patch": true, "head": true,
+	"GET": true, "POST": true, "PUT": true, "PATCH": true, "DELETE": true, "HEAD": true, "OPTIONS": true,
 	"MarshalJSON": true, "UnmarshalJSON": true, "String": true, "Error": true,
 }
 
@@ -136,7 +139,7 @@ func isTestFile(rel string) bool {
 	base := strings.ToLower(filepath.Base(rel))
 	if strings.HasSuffix(base, "_test.go") || strings.HasPrefix(base, "test_") ||
 		strings.HasSuffix(base, "_test.py") || strings.Contains(base, ".test.") ||
-		strings.Contains(base, ".spec.") || base == "selftest.py" {
+		strings.Contains(base, ".spec.") || strings.HasSuffix(base, ".d.ts") || base == "selftest.py" {
 		return true
 	}
 	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
@@ -319,9 +322,27 @@ func scanSourceFile(rel, abs, lang string) []Entry {
 	lines := strings.Split(string(raw), "\n")
 	var out []Entry
 
-	// Module-level anchor from meaningful directory or filename
+	// Module-level anchor from meaningful directory or filename (including Next.js App Router route.ts)
 	dirSlash := filepath.ToSlash(filepath.Dir(rel))
 	baseNoExt := strings.TrimSuffix(filepath.Base(rel), filepath.Ext(rel))
+	if (baseNoExt == "route" || baseNoExt == "page") && dirSlash != "." {
+		parent := filepath.Base(dirSlash)
+		if parent != "" && !strings.HasPrefix(parent, "[") && !genericNames[strings.ToLower(parent)] {
+			suffix := "-page"
+			if baseNoExt == "route" {
+				suffix = "-api"
+			}
+			out = append(out, Entry{
+				Term:     parent + suffix,
+				Aliases:  buildAliases(parent + suffix),
+				Meaning:  fmt.Sprintf("Route entrypoint %s", filepath.ToSlash(rel)),
+				Ref:      filepath.ToSlash(rel),
+				Kind:     "module",
+				Language: lang,
+				Score:    76,
+			})
+		}
+	}
 	if !isNoisySymbol(baseNoExt) && len(SplitIdentifier(baseNoExt)) >= 1 {
 		fileDoc := ""
 		for i := 0; i < min(len(lines), 8); i++ {

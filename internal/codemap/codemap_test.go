@@ -49,6 +49,8 @@ func TestIgnoredSymbol() {}
 	mustWrite("web/checkout_banner.ts", `// CheckoutBanner renders promo totals on checkout screens.
 export function renderCheckoutBanner() {}
 `)
+	mustWrite("web/next-env.d.ts", `/// <reference types="next" />`)
+	mustWrite("web/src/app/api/webhooks/route.ts", `export async function POST() {}`)
 	mustWrite("scripts/invoice_sync.py", `"""Syncs pending invoices into the warehouse."""
 class InvoiceSyncWorker:
     pass
@@ -69,12 +71,12 @@ class InvoiceSyncWorker:
 	for _, e := range rep.Entries {
 		byTerm[e.Term] = e
 	}
-	for _, want := range []string{"OrderLedger", "MarkReturnCleared", "renderCheckoutBanner", "InvoiceSyncWorker", "make deploy-staging"} {
+	for _, want := range []string{"OrderLedger", "MarkReturnCleared", "renderCheckoutBanner", "webhooks-api", "InvoiceSyncWorker", "make deploy-staging"} {
 		if _, ok := byTerm[want]; !ok {
 			t.Errorf("missing expected term %q (got keys: %v)", want, rep.Entries)
 		}
 	}
-	for _, forbidden := range []string{"TestIgnoredSymbol", "ShouldSkip", ".env"} {
+	for _, forbidden := range []string{"TestIgnoredSymbol", "ShouldSkip", ".env", "next-env.d", "POST", "route"} {
 		if _, ok := byTerm[forbidden]; ok {
 			t.Errorf("unexpected leaked term %q", forbidden)
 		}

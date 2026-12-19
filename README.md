@@ -1,4 +1,4 @@
-**English** · [Русский](README.ru.md) · [Russian IT dictionary](https://github.com/rfc1180/englessias/releases/download/v0.7.1/ru-it.tsv) · [Demo](https://rfc1180.github.io/englessias/) · [Download](https://github.com/rfc1180/englessias/releases/latest)
+**English** · [Русский](README.ru.md) · [Russian IT dictionary](https://github.com/rfc1180/englessias/releases/download/v0.7.2/ru-it.tsv) · [Demo](https://rfc1180.github.io/englessias/) · [Download](https://github.com/rfc1180/englessias/releases/latest)
 
 # englessias — give Claude Code and Codex CLI the right file on the first prompt
 
@@ -27,24 +27,24 @@ In a [120-prompt comparison](.github/benchmarks/README.md), englessias returned 
 
 ## How much context does one name need?
 
-If your project instructions include a whole glossary, you can save tokens by sending just the matching entries. With the [40-term dictionary](https://github.com/rfc1180/englessias/releases/download/v0.7.1/ru-it.tsv), the full Markdown export took **1,802 tokens**. For `события в постхоге` the hook added **34 tokens** with the PostHog documentation link. Repeating it in the same session added zero. A new session got the link again.
+If your project instructions include a whole glossary, you can save tokens by sending just the matching entries. With the [40-term dictionary](https://github.com/rfc1180/englessias/releases/download/v0.7.2/ru-it.tsv), the full Markdown export took **1,802 tokens**. For `события в постхоге` the hook added **34 tokens** with the PostHog documentation link. Repeating it in the same session added zero. A new session got the link again.
 
-In a separate check of [70 test prompts](https://github.com/rfc1180/englessias/releases/download/v0.7.1/checks.txt), each in a fresh session, all 28 prompts that needed a hint got the expected link (32–45 tokens). The remaining 42 got no hint. [Reproduce the counts](#measure-glossary-text). We counted only the text added by the glossary. Total token usage, cost and response time depend on the agent and the task.
+In a separate check of [70 test prompts](https://github.com/rfc1180/englessias/releases/download/v0.7.2/checks.txt), each in a fresh session, all 28 prompts that needed a hint got the expected link (32–45 tokens). The remaining 42 got no hint. [Reproduce the counts](#measure-glossary-text). We counted only the text added by the glossary. Total token usage, cost and response time depend on the agent and the task.
 
 ## How do I keep tool names in English during Russian dictation?
 
-[Choose a dictionary for Wispr Flow, OpenWhispr, TypeWhisper or VoiceInk](https://github.com/rfc1180/englessias/releases/tag/dictation-1). The [plain text list](https://github.com/rfc1180/englessias/releases/download/v0.7.1/vocab.txt) contains 40 developer terms. You can use it without installing englessias.
+[Choose a dictionary for Wispr Flow, OpenWhispr, TypeWhisper or VoiceInk](https://github.com/rfc1180/englessias/releases/tag/dictation-1). The [plain text list](https://github.com/rfc1180/englessias/releases/download/v0.7.2/vocab.txt) contains 40 developer terms. You can use it without installing englessias.
 
 If you dictate in Claude Code through VoiceMode, these [optional rules](https://github.com/rfc1180/englessias/releases/download/dictation-1/voicemode-ru-corrections.txt) can correct 39 Russian spellings. Review them before use, especially if you dictate code or file paths.
 
-To give the agent a file path, you can leave the transcript as it is. Save a name and path together as shown below. The [Markdown reference](https://github.com/rfc1180/englessias/releases/download/v0.7.1/glossary.md) includes aliases and exceptions.
+To give the agent a file path, you can leave the transcript as it is. Save a name and path together as shown below. The [Markdown reference](https://github.com/rfc1180/englessias/releases/download/v0.7.2/glossary.md) includes aliases and exceptions.
 
 ## Try a file and a repository without sharing chat history
 
 [Download a binary](https://github.com/rfc1180/englessias/releases/latest) for macOS, Linux or Windows. To install from source with Go 1.22 or later, run this command.
 
 ```sh
-go install github.com/rfc1180/englessias/cmd/englessias@v0.7.1
+go install github.com/rfc1180/englessias/cmd/englessias@v0.7.2
 ```
 
 Run this on macOS or Linux. It creates a temporary file and glossary, removes both on exit and leaves agent settings alone.
@@ -157,7 +157,7 @@ If your agent already knows the path, there may be no time to save. The hook sup
 
 The full `rules-md` export includes aliases and exclusions. The hook applies these locally and sends the matching name, definition and reference with a short advisory. We counted the exported file and the hook's `additionalContext` using the same tokenizer (`o200k_base`). Different models tokenize text differently. No model calls, cache effects or billing data enter this comparison.
 
-Place [ru-it.tsv](https://github.com/rfc1180/englessias/releases/download/v0.7.1/ru-it.tsv) and [checks.txt](https://github.com/rfc1180/englessias/releases/download/v0.7.1/checks.txt) in one directory. From there, run this optional check with Python 3 and `tiktoken` installed. The tokenizer may download its encoding on first use. The CLI itself needs neither Python nor a network connection for matching.
+Place [ru-it.tsv](https://github.com/rfc1180/englessias/releases/download/v0.7.2/ru-it.tsv) and [checks.txt](https://github.com/rfc1180/englessias/releases/download/v0.7.2/checks.txt) in one directory. From there, run this optional check with Python 3 and `tiktoken` installed. The tokenizer may download its encoding on first use. The CLI itself needs neither Python nor a network connection for matching.
 
 ```sh
 python3 - <<'PY'

@@ -1,4 +1,4 @@
-[English](README.md) · **Русский** · [Скачать словарь](https://github.com/rfc1180/englessias/releases/download/v0.7.1/ru-it.tsv) · [Установка](https://github.com/rfc1180/englessias/releases/latest)
+[English](README.md) · **Русский** · [Скачать словарь](https://github.com/rfc1180/englessias/releases/download/v0.7.2/ru-it.tsv) · [Установка](https://github.com/rfc1180/englessias/releases/latest)
 
 # Инглесиас — путь к проекту с первой фразы
 
@@ -35,16 +35,16 @@
 
 ## Как сэкономить токены в новом чате
 
-Экономия токенов возможна, если раньше вы прикладывали весь справочник, а теперь передаёте только нужную запись. В [русском словаре](https://github.com/rfc1180/englessias/releases/download/v0.7.1/ru-it.tsv) 40 терминов. Целиком в формате правил он занимает **1 802 токена**. Для фразы «события в постхоге» подсказка со ссылкой на документацию PostHog заняла **34 токена**. При повторе в том же чате подсказка не дублировалась. В новом чате ссылка пришла снова.
+Экономия токенов возможна, если раньше вы прикладывали весь справочник, а теперь передаёте только нужную запись. В [русском словаре](https://github.com/rfc1180/englessias/releases/download/v0.7.2/ru-it.tsv) 40 терминов. Целиком в формате правил он занимает **1 802 токена**. Для фразы «события в постхоге» подсказка со ссылкой на документацию PostHog заняла **34 токена**. При повторе в том же чате подсказка не дублировалась. В новом чате ссылка пришла снова.
 
-Отдельно проверили [70 фраз](https://github.com/rfc1180/englessias/releases/download/v0.7.1/checks.txt), каждую в отдельном сеансе. Во всех 28 случаях, где ждали подсказку, программа вернула нужную ссылку (32–45 токенов). Для остальных 42 фраз подсказок не было. [Методика подсчёта](README.md#measure-glossary-text) учитывает только добавленный текст словаря. Расход на весь диалог и время до ответа зависят от действий агента.
+Отдельно проверили [70 фраз](https://github.com/rfc1180/englessias/releases/download/v0.7.2/checks.txt), каждую в отдельном сеансе. Во всех 28 случаях, где ждали подсказку, программа вернула нужную ссылку (32–45 токенов). Для остальных 42 фраз подсказок не было. [Методика подсчёта](README.md#measure-glossary-text) учитывает только добавленный текст словаря. Расход на весь диалог и время до ответа зависят от действий агента.
 
 ## Попробуйте без доступа к чатам
 
 [Скачайте программу](https://github.com/rfc1180/englessias/releases/latest) для macOS, Linux или Windows. Для сборки из исходников понадобится Go 1.22 или новее.
 
 ```sh
-go install github.com/rfc1180/englessias/cmd/englessias@v0.7.1
+go install github.com/rfc1180/englessias/cmd/englessias@v0.7.2
 ```
 
 На macOS или Linux запустите пример в терминале. Он создаст временный файл и словарь, а при выходе удалит их. Настройки агента останутся прежними.
@@ -158,10 +158,10 @@ englessias audit --source './check/**/*.jsonl' --full --lexicon before.json \
 
 | Для чего | Что скачать |
 | --- | --- |
-| Другие программы для диктовки | [40 названий в текстовом файле](https://github.com/rfc1180/englessias/releases/download/v0.7.1/vocab.txt), по одному в строке |
-| Инструкции или чат с ИИ | [Справочник в Markdown](https://github.com/rfc1180/englessias/releases/download/v0.7.1/glossary.md) с примерами и исключениями |
-| Подсказки по теме | [Данные](https://github.com/rfc1180/englessias/releases/download/v0.7.1/data.tsv) · [Инфраструктура](https://github.com/rfc1180/englessias/releases/download/v0.7.1/infra.tsv) · [Веб-разработка](https://github.com/rfc1180/englessias/releases/download/v0.7.1/web.tsv) · [ИИ](https://github.com/rfc1180/englessias/releases/download/v0.7.1/agents.tsv) |
-| Подсказки englessias | [Общий словарь](https://github.com/rfc1180/englessias/releases/download/v0.7.1/ru-it.tsv) и [контрольные фразы](https://github.com/rfc1180/englessias/releases/download/v0.7.1/checks.txt) |
+| Другие программы для диктовки | [40 названий в текстовом файле](https://github.com/rfc1180/englessias/releases/download/v0.7.2/vocab.txt), по одному в строке |
+| Инструкции или чат с ИИ | [Справочник в Markdown](https://github.com/rfc1180/englessias/releases/download/v0.7.2/glossary.md) с примерами и исключениями |
+| Подсказки по теме | [Данные](https://github.com/rfc1180/englessias/releases/download/v0.7.2/data.tsv) · [Инфраструктура](https://github.com/rfc1180/englessias/releases/download/v0.7.2/infra.tsv) · [Веб-разработка](https://github.com/rfc1180/englessias/releases/download/v0.7.2/web.tsv) · [ИИ](https://github.com/rfc1180/englessias/releases/download/v0.7.2/agents.tsv) |
+| Подсказки englessias | [Общий словарь](https://github.com/rfc1180/englessias/releases/download/v0.7.2/ru-it.tsv) и [контрольные фразы](https://github.com/rfc1180/englessias/releases/download/v0.7.2/checks.txt) |
 
 Сохраните общий словарь и контрольные фразы в одну папку и запустите там `englessias verify checks.txt --lexicon ru-it.tsv` в версии 0.5.0 или новее. Личный словарь останется без изменений. Для постоянного подключения используйте `englessias import ru-it.tsv` в отдельном профиле или после резервного копирования. Импорт может заменить объяснения и ссылки у существующих записей.
 
