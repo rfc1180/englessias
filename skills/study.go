@@ -5,7 +5,8 @@ import "embed"
 
 // Study includes only the reviewed files distributed with the skill.
 //
-//go:embed englessias/SKILL.md
+//go:embed englessias/SKILL.md englessias/scripts/review.py englessias/scripts/cycle.py englessias/scripts/rounds.py
+//go:embed englessias/references/modes.md englessias/references/modes.ru.md
 //go:embed englessias/assets/decisions.json
 //go:embed englessias/references/start.md englessias/references/start.ru.md
 //go:embed englessias/references/field-study.md englessias/references/setup.md englessias/references/study.ru.md

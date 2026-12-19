@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://rfc1180.github.io/englessias/sitemap.xml

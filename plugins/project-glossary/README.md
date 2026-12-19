@@ -28,8 +28,10 @@ The first lookup should point to [the sample note](skills/find-project-file/exam
 
 ## Use your own project
 
-Ask the agent to draft an entry for an existing symbol and its project-relative path. Save it as `project-glossary.tsv` in the project root only if the contents are suitable for that project. Use the same five tab-separated columns as the example. Keep private entries out of version control.
+You can draft `project-glossary.tsv` in two ways:
+- **Automatically from source code (zero chat history):** run `englessias map --dir . --out project-glossary.tsv` (and `englessias map --dir . --check project-glossary.tsv` in CI to catch stale paths).
+- **Or manually with the agent:** ask the agent to draft an entry for an existing symbol and its project-relative path, saved in the same five tab-separated columns. Keep private entries out of version control.
 
-In a fresh session, ask the agent to use **find-project-file** with your own phrase. Confirm the first file it opens and try one phrase with a different meaning. The sample glossary also works with [Englessias 0.7.1](https://github.com/rfc1180/englessias/releases/tag/v0.7.1) for local matching. Automatic hints need [separate setup](https://github.com/rfc1180/englessias/blob/v0.7.1/docs/project-glossary.md).
+In a fresh session, ask the agent to use **find-project-file** with your own phrase. Confirm the first file it opens and try one phrase with a different meaning. The sample glossary also works with [Englessias 0.7.2](https://github.com/rfc1180/englessias/releases/latest) for local matching and automatic `englessias map` bootstrapping. Automatic hints need [separate setup](https://github.com/rfc1180/englessias/blob/main/docs/project-glossary.md).
 
 [Skill instructions](skills/find-project-file/SKILL.md) · [MIT license](LICENSE)

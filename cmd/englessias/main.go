@@ -22,7 +22,7 @@ import (
 	"github.com/rfc1180/englessias/internal/matcher"
 )
 
-var version = "0.7.1"
+var version = "0.7.2"
 
 var errSilentFail = errors.New("silent fail")
 
@@ -30,7 +30,7 @@ func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
 
 var commands = map[string]func([]string, io.Writer) error{
 	"init": cmdInit, "resolve": cmdResolve, "remember": cmdRemember, "forget": cmdForget,
-	"list": cmdList, "lexicon": cmdList, "status": cmdStatus,
+	"list": cmdList, "lexicon": cmdList, "status": cmdStatus, "map": cmdMap,
 	"study": cmdStudy, "doctor": cmdDoctor, "audit": cmdAudit, "scan": cmdScan, "impact": cmdImpact, "export": cmdExport,
 }
 
@@ -168,6 +168,7 @@ Commands:
   export     Export lexicon as json, tsv, vocab-txt, or rules-md (--kind term|phrase|ref|all)
   import     Import terms from JSON, CSV, TSV, Markdown table, or stdin ('-')
   verify     Run offline regression & anti-collision checks from a file or stdin ('-')
+  map        Build or verify a portable project-glossary.tsv directly from source code (--dir, --out, --check, --import)
   study      Print the agent guide or export a whole-conversation study kit (--lang en|ru, --out DIR)
   audit      Audit local transcripts (.jsonl/.zst/.json/.md) for term friction & discovery (--full, --html)
   scan       Incrementally scan new transcripts since scan_state.json (--advance to save checkpoint)

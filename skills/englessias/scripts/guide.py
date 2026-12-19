@@ -111,9 +111,17 @@ def check(history, index, draft, lang="en"):
         )
 
     for i, c in enumerate(draft["cards"], 1):
-        if not isinstance(c, dict) or not all(
-            isinstance(c.get(k), list) and c[k] and all(valid(z, 70) for z in c[k])
-            for k in ("names", "basis", "to")
+        phrase = isinstance(c, dict) and c.get("kind") == "phrase"
+        if (
+            not isinstance(c, dict)
+            or c.get("kind", "object") not in ("phrase", "object")
+            or not all(
+                isinstance(c.get(k), list) and c[k] and all(valid(z, 70) for z in c[k])
+                for k in ("names", "basis")
+            )
+            or not isinstance(c.get("to"), list)
+            or (phrase and (c["to"] or not valid(c.get("boundary"), 400)))
+            or (not phrase and (not c["to"] or not all(valid(z, 70) for z in c["to"])))
         ):
             issue(
                 i, "Empty list or invalid format.", "пустой список или неверный формат"
@@ -154,8 +162,13 @@ def check(history, index, draft, lang="en"):
             )
         if not names:
             continue
+        meaning = (
+            ("phrase", norm(c["cue"]), norm(c["boundary"]))
+            if phrase
+            else tuple(sorted(to))
+        )
         for name in names:
-            clashes.setdefault(norm(name), set()).add(tuple(sorted(to)))
+            clashes.setdefault(norm(name), set()).add(meaning)
         ready.append(
             (
                 i,
@@ -163,8 +176,9 @@ def check(history, index, draft, lang="en"):
                     names=list(dict.fromkeys(names)),
                     to=to,
                     cue=c["cue"],
-                    ask=c.get("ask", ""),
+                    ask=c.get("ask") or "",
                     basis=ids,
+                    **(dict(kind="phrase", boundary=c["boundary"]) if phrase else {}),
                 ),
             )
         )
@@ -174,8 +188,8 @@ def check(history, index, draft, lang="en"):
         if bad:
             issue(
                 i,
-                "Group conflicting destinations for the same name in one entry.",
-                "разные адреса одного названия, различите их в общей записи",
+                "Resolve conflicting meanings in one entry.",
+                "различите значения одной формы в общей записи",
             )
             c["names"] = [n for n in c["names"] if n not in bad]
         if c["names"]:
@@ -185,9 +199,12 @@ def check(history, index, draft, lang="en"):
 
 def render(cards, lang="en"):
     prefix = "If ambiguous — " if lang == "en" else "Если неясно — "
+    action = "Action" if lang == "en" else "Действие"
+    stop = "Exception — " if lang == "en" else "Исключение — "
     return "\n".join(
         " · ".join(
-            [" / ".join(c["names"]), "/".join(c["to"]), c["cue"]]
+            [" / ".join(c["names"]), "/".join(c["to"]) or action, c["cue"]]
+            + ([stop + c["boundary"]] if c.get("kind") == "phrase" else [])
             + ([prefix + c["ask"]] if c["ask"] else [])
         )
         for c in cards

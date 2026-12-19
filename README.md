@@ -72,8 +72,6 @@ The first lookup returns the repository URL. The next two return the file path, 
 
 ## Connect your agent
 
-**Find code by a business term.** The [Project Glossary plugin for Claude Code and Codex CLI](plugins/project-glossary#install-from-github) works without the englessias CLI. Give the agent a small [domain dictionary](plugins/project-glossary/skills/find-project-file/examples/project-glossary.tsv). Ask where “green return” lives. The agent can check that `returns.md` still mentions `MarkReturnCleared` and skip the match when you ask about printing a label. The plugin uses mappings you provide and runs on request.
-
 Follow the [Claude Code and Codex CLI setup guide](docs/project-glossary.md#connect-a-local-agent) to preview the hook, add a `UserPromptSubmit` handler and check delivery. Codex requires a hook review. The [BlueFin example](docs/project-glossary.md#keep-a-project-name-out-of-ordinary-conversation) shows how to suppress a false match.
 
 To let an agent run the example for you, add the [quick skill](skills/englessias-project-glossary/SKILL.md) to the current project. Install the CLI separately.
@@ -86,6 +84,21 @@ For Claude Code, replace `codex` with `claude-code`. For GitHub Copilot, use `gi
 
 Ask the agent to test “check the post hog events” and “post hoc analysis” in a temporary glossary without reading any chats.
 
+## Build a project glossary straight from source code (`englessias map`)
+
+Need a starter glossary for a repository with zero chat history? `englessias map` scans a local codebase offline in milliseconds (Go, Python, TypeScript/JS, Rust, Swift, Makefile, `package.json`, Markdown guides), skips tests/build artifacts/sensitive files, splits `camelCase`/`snake_case` names into natural aliases, and writes a portable `project-glossary.tsv`:
+
+```sh
+# Generate a portable project-glossary.tsv (compatible with the Project Glossary plugin)
+englessias map --dir . --out project-glossary.tsv
+
+# Verify every relative path stays inside the repo and still exists (great for CI)
+englessias map --dir . --check project-glossary.tsv
+
+# Or import mapped modules and symbols directly into your local hook profile
+englessias map --dir . --import
+```
+
 ## Use your own vocabulary
 
 The temporary example discards its entries. For a lasting mapping, use `remember` with `--ref` and optional nicknames with `--aliases` in the profile your agent uses. Relative paths must exist in the working directory of the agent. Test a match and a similar phrase that should stay silent. Built-in matching focuses on English and Russian. Supply explicit aliases for other languages.
@@ -97,6 +110,12 @@ gh skill install rfc1180/englessias englessias --agent codex --scope project
 ```
 
 ## Can your agent choose the right first step?
+
+**Start with one full reading, then review changes weekly.** Read entire conversations, check for omissions from the resource side and test fresh requests. For maximum coverage, give two models the same approved archive independently and reconcile the results against the original evidence.
+
+For a bounded [multi-round review](skills/englessias/references/modes.md#multi-round-review), use `englessias study --mode rounds`. The default ceiling of seven includes the initial reading and fresh tests. Each follow-up revisits only unresolved questions. The saved history distinguishes a limit from a completed check.
+
+Print the [weekly brief](skills/englessias/references/modes.md#weekly-update) with `englessias study --mode weekly`. The [continuation workflow](skills/englessias/references/field-study.md#keep-a-weekly-review-small) skips previously reviewed conversations. Scheduling is separate.
 
 Run **englessias study** for a one-page [agent brief](skills/englessias/references/start.md). Run **englessias study --out research-kit** for the complete [offline study kit](skills/englessias/SKILL.md) in a new folder. Both commands work before setup and read no chat history. The [study instructions](skills/englessias/references/field-study.md#prepare-complete-conversations) and Python tools default to English. For the Russian brief, run `englessias study --lang ru`.
 

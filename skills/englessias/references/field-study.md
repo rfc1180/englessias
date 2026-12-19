@@ -10,6 +10,67 @@ Use only material the owner has authorized. Remove sensitive and unrelated conte
 
 Set aside later work before reading the outcomes. Keep duplicate exports, continuations and near copies together. Separate what the user eventually confirmed from what a new agent could infer at the first turn.
 
+### Keep a weekly review small
+
+Start with a full or panel reading. Collect the responses, then build with `--review`. After checking meaning and first actions, retain the reviewed folder with `next.json` alongside the approved reference. You can rebuild a previously audited study with its existing responses to obtain the checkpoint without any new model calls.
+
+```sh
+python3 scripts/study.py prepare week conversations.jsonl --since reviewed --catalog index.json
+```
+
+Read `week/plan.md`. Supply new conversations or the whole updated export. Omit the index if unavailable. Reuse stable resource IDs. Unchanged conversations are compared locally and never sent back to readers. Changed conversations return whole. Initial requests previously withheld remain hidden if their normalized opening matches. Keep edited openings, paraphrases and related continuations out by hand. Reserve fresh evaluation cases separately.
+
+If no tasks were created, keep the previous checkpoint and check exclusions and missing inputs. If only the catalog changed, collect its responses to finish the resource review. A catalog by itself can use `--mode sources --since reviewed --catalog index.json`. Otherwise use the normal collection and build steps below. Use one reader for routine review or `--mode panel --since reviewed` to investigate a recurring mistake.
+
+Use `areas.md` to find areas in this batch, possible corrections and assigned resources with no draft link. Compare with your actual projects, including work nobody mentioned. Record where to check next or why to stop. Inspect `changes.md` against the approved reference. Revisit earlier variants missing this week. Changed wording alone can trigger comparison. Test additions and exceptions, and merge authorized changes into a copy. The weekly memo covers this batch only. Retain the full reference and the latest verified checkpoint. Keep fingerprints and resource IDs private and separate for each team. Resolve outstanding work before moving on. For a recurring task, give the [weekly brief](modes.md#weekly-update) to an authorized scheduler. Printing it never enables a schedule.
+
+### Bounded iterations
+
+Use the [multi-round brief](modes.md#multi-round-review). In a plain chat record a question, evidence, old and revised actions, an exception and a follow-up per area. With files, keep the original `trial` and `reviewed` from full or panel reading unchanged. Rebuild an older result with its saved `--review` first. Each command creates a fresh local folder and makes no model calls. The example stops at five rounds. The default maximum is seven.
+
+```sh
+python3 scripts/rounds.py trial reviewed r1 --limit 5
+python3 scripts/rounds.py trial reviewed r2 --from r1 --reply answer2.json
+```
+
+Read `status.md`. Optionally supply `--questions topics.json` on the first run with one to twelve distinct questions. Defaults cover names, actions and resources. Give the reader `next.txt`, the reference, `areas.md`, the index and complete authorized conversations relevant to open questions. Track all parts of a large export. Keep holdouts separate. Verify the JSON response against source quotes, save it as `answer2.json` and repeat with new folder numbers. Each result contains the cumulative history.
+
+Overlapping action descriptions trigger a review. In the affected row of `reviews`, add e.g. `"verdicts":{"1":["repeat","Same question in different words"]}` for its first change. Other choices are `keep` with a material distinction or `reject` with the missing evidence. Preserve the raw response. The operator must still check semantic duplicates and evidence.
+
+When `map-a.txt` and `map-b.txt` appear, give each authorized fresh reader only one assignment plus `log.jsonl` and `catalog.json`. The reviewer then gets both maps, `next.txt`, sources and cumulative findings. In `add` supply up to two new questions as strings. For unavailable evidence give a reason in `blocked` and leave both lists empty. Keep unassessed areas visible.
+
+Merge verified proposals into a copy of the draft and build in a new folder with the original `--review`. Adopt that weekly checkpoint only after verifying the revised result. Freeze fresh test cases and criteria, prepare pairs with `paired.py`, save the key hash and score each answer. Failures reopen an issue. Use unseen cases after revisions.
+
+For example, extend the budget after five rounds when scope review and a paired trial remain.
+
+```sh
+python3 scripts/rounds.py trial reviewed more --from r5 --resume --limit 7
+python3 scripts/rounds.py trial reviewed r6 --from more --reply maps.json
+python3 scripts/rounds.py trial reviewed r7 --from r6 --trial pairs --seal "$KEY_SHA256"
+```
+
+Resume a blocked run only after evidence is available. For a changed archive use the weekly workflow. The history contains short quotes and should stay private.
+
+## Account for every conversation
+
+Choose a [reading plan](modes.md) before preparing files. Use `quick` for a targeted update, `full` to read every eligible conversation once or `panel` to compare independent models on the same complete archive. The local helpers prepare assignments and validate responses. They do not call any model.
+
+```sh
+python3 scripts/study.py prepare trial conversations.jsonl --mode panel --catalog index.json --reserve 3
+python3 scripts/study.py collect trial comparison --reader ModelA high first --reader ModelB high second
+python3 scripts/study.py build trial draft.json reviewed --review comparison
+```
+
+1. Omit the catalog if unavailable and omit the reserve if already split. Check `coverage.json` against the source and estimate scope with `plan.md`. In full and panel modes the defaults are 20 conversations and 32,000 characters of dialogue per packet. Adjust `--per-packet` and `--chars` to leave room for the index, instructions and answer. A long conversation stays whole. Report any case that cannot fit.
+2. Give each reader every file in `trial/tasks` in separate fresh sessions. Keep prior outputs and the evaluation set hidden. Save `001.json` for `001.txt` and so on in a separate directory per reader. Each response includes the packet ticket, an examined row per conversation and a note per assigned resource, even without any proposed term.
+3. Run `collect` with the actual model names, efforts and directories. Use a single reader for `full`. Use `unknown` if effort is unavailable. The tool relies on operator declarations. It checks packet identity, IDs, a quote from the last user turn and the assigned resources. Even correct quotes cannot prove attention to every line. Inspect `comparison/coverage.md`, correct missing packets and rerun collection in a fresh directory. Reuse completed replies. Identical copies require review.
+4. Once accounted for, send each `comparison/reconcile` file to a fresh reviewer. It contains the original conversations for that packet, the index and the checked responses. Inspect `forms` in `comparison/audit.json` for single-reader findings, competing destinations and different conditions across packets. Merge decisions and renumber local objects consistently. Save one `draft.json` with `deferred` pairs of [form, reason] for rejected spellings.
+5. Build with `--review comparison`. Check `pending` in `reviewed/decisions.json`, resolve warnings and revisit omissions by work area. A zero count cannot prove complete discovery. Check fresh first actions next.
+
+### When history does not contain the names
+
+Use a catalog of approved objects with `id` (R01, R02, …), `title` and `scope`. Run `python3 scripts/study.py prepare library --mode sources --catalog index.json`. Title lookup works immediately with `python3 scripts/study.py find library "paper models"`. Give every file in `library/tasks` to the reviewer. Save numbered replies in `first` and run `python3 scripts/study.py collect library mapped --reader ModelA high first` using the actual model and effort. Compare names and versions across packets in `mapped/resources.md`. Verify each resource before use. This map provides no evidence for the owner's personal vocabulary.
+
 ### Without a command line
 
 Give an authorized assistant the [discovery task](discover.en.md), the approved examples and an index if one exists. Ask which names point to a real resource and which could mean something else. Check each link against the original material. A plain conversation can use a short table. Use the exact JSON format when running the Python checks.
@@ -27,10 +88,10 @@ user: I meant the release checklist.
 The helper accepts one text conversation per file, JSON with a messages array, one conversation per JSONL line, the active text branch of a ChatGPT export and one uncompressed Codex session per JSONL file. Prepare text copies of attachments separately. The helper uses the Python standard library and makes no model calls.
 
 ```sh
-python3 scripts/study.py prepare trial conversations.jsonl --reserve 3
+python3 scripts/study.py prepare trial conversations.jsonl --mode quick --reserve 3
 ```
 
-This example needs at least four eligible conversations with different opening requests. Sort the input first. The last three conversations and other conversations with the same normalized opening requests stay out of the discovery packets. If you already separated the test material, omit `--reserve 3`. An optional `--catalog index.json` supplies a list of objects with fields `id`, `title` and `scope`. Use IDs like `R01`. English is the default. For [Russian instructions](workflow.md), add `--lang ru` to the prepare command.
+This one-off example does not track progress. For weekly use, follow the full or panel workflow above. This example needs at least four eligible conversations with different opening requests. Sort the input first. The last three conversations and other conversations with the same normalized opening requests stay out of the discovery packets. If you already separated the test material, omit `--reserve 3`. An optional `--catalog index.json` supplies a list of objects with fields `id`, `title` and `scope`. Use IDs like `R01`. English is the default. For [Russian instructions](workflow.md), add `--lang ru` to the prepare command.
 
 1. Inspect `trial/coverage.json` and one known conversation per source. Automatic filtering can miss sensitive material. Keep `trial/reserved` with the reviewer. Only opening requests are stored there. Preserve the answer key separately.
 2. Give an authorized agent one file from `trial/tasks` per fresh chat. Each file contains conversation text. Never publish it. Reconcile duplicate objects, numbering and conflicting meanings across responses before saving a single `draft.json`.
@@ -41,6 +102,19 @@ python3 scripts/study.py build trial draft.json reviewed
 ```
 
 Inspect `reviewed/review.json`. A spelling found in a user message still needs a meaning check. Read one complete incident and the nearest competing use for each entry. Review the optional `reviewed/memo.md` with the [decision guide](choose.en.md). Before sharing a reference, [test the next agent’s first choice](#test-what-an-agent-actually-chooses) with and without it. Keep active settings unchanged until installation is authorized.
+
+### Revisit the gaps
+
+Pool the reviewed drafts first. `trial/survey.json` counts distinct conversations from discovery only. `reviewed/gaps.json` removes accepted spellings from the lists of recurring forms. `reviewed/revisit.txt` gives an agent a first page of up to 120 rows per list and the outstanding counts in `remaining`. Keep these private. Follow the example IDs to the complete conversations in `trial/log.jsonl`. Continue with the full lists.
+
+- Review short replies and clause boundaries (`edges`), likely names (`names`), words inside requests (`terms`) and possible corrections (`corrections`). Known names can acquire other meanings. Account for each decision or explicitly defer it. For a phrase that only changes the action, use a card like the following.
+
+```json
+{"kind":"phrase","names":["backlight it"],"to":[],"cue":"Compare the versions and mark differences while preserving both originals","boundary":"Skip when editing a heading of the same name","basis":["s01"]}
+```
+
+- Group `unlinked` resources by area of work. Check whole title occurrences (`exact`) separately from word overlap (`related`). Compare each with its closest alternative. To look up a title fragment of four or more characters run `python3 scripts/study.py find trial "paper models"`. It returns all contiguous whole-word title matches from the supplied catalog without opening chats. Even a unique hit is only a lead. Check the actual resource.
+- Reconcile supported additions with the first draft. Rerun `build` in a fresh folder. Report confirmed meanings, false matches, deferred and unread cases per area. Keep title-only leads separate. If a reference vocabulary exists, hide it until the findings are frozen and compare both against the entire reference and against entries whose forms appeared in the discovery data. Require the right meaning. Add an open-ended first action test if offered choices give away the answer.
 
 ## Start with the smallest informative contrast
 

@@ -28,8 +28,25 @@ func TestStudyExport(t *testing.T) {
 	invoke(false, "--out", dest, "ignored")
 	invoke(false, "--out", "")
 	invoke(true, "--help")
+	invoke(false, "--mode", "wrong", "--out", dest)
+	invoke(false, "--mode", "")
+	for _, lang := range []string{"en", "ru"} {
+		for _, kind := range []string{"quick", "full", "panel", "sources", "weekly", "rounds"} {
+			text := invoke(true, "--lang", lang, "--mode", kind)
+			if !strings.Contains(text, "`"+kind+"`") || strings.Contains(text, "<!--") ||
+				strings.Contains(text, "`panel`") != (kind == "panel") {
+				t.Fatalf("wrong instructions for %s %s", lang, kind)
+			}
+			dir := filepath.Join(dir, kind+"-"+lang)
+			path := strings.TrimSpace(invoke(true, "--lang", lang, "--mode", kind, "--out", dir))
+			got, e := os.ReadFile(path)
+			if e != nil || string(got) != text {
+				t.Errorf("mode export mismatch for %s %s", lang, kind)
+			}
+		}
+	}
 	invoke(true, "--out", dest)
-	for _, name := range []string{"SKILL.md", "references/start.md", "references/start.ru.md", "references/discover.en.md", "references/choose.en.md", "references/discover.md", "references/choose.md", "references/workflow.md", "references/field-study.md", "references/setup.md", "references/study.ru.md", "scripts/paired.py", "scripts/guide.py", "scripts/study.py", "scripts/selftest.py", "assets/decisions.json"} {
+	for _, name := range []string{"SKILL.md", "references/start.md", "references/start.ru.md", "references/discover.en.md", "references/choose.en.md", "references/discover.md", "references/choose.md", "references/workflow.md", "references/field-study.md", "references/setup.md", "references/study.ru.md", "scripts/paired.py", "scripts/guide.py", "scripts/study.py", "scripts/selftest.py", "assets/decisions.json", "scripts/review.py", "scripts/cycle.py", "scripts/rounds.py", "references/modes.md", "references/modes.ru.md"} {
 		b, e := os.ReadFile(filepath.Join(dest, name))
 		if e != nil || len(b) == 0 {
 			t.Errorf("%s: missing or empty %v", name, e)
