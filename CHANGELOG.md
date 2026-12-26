@@ -4,6 +4,8 @@ All notable changes to `englessias` are documented here.
 
 ## [Unreleased]
 
+- Added the `englessias-hook` Claude Code plugin (`plugins/englessias-hook`) to `.claude-plugin/marketplace.json`, registering `UserPromptSubmit` automatically without manual `~/.claude/settings.json` edits while keeping `project-glossary` strictly skill-only.
+
 ## [0.8.0] - 2026-12-26
 
 ### Speed & Cache

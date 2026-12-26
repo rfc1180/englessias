@@ -85,6 +85,19 @@ The first lookup suggests BlueFin for the fish. Excluding the nearby word `tuna`
 
 ## Connect a local agent
 
+### Option 1: Claude Code plugin (no manual `settings.json` edit)
+
+With the `englessias` binary installed (`PATH`, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, or `~/go/bin`), install the `englessias-hook` plugin directly from this repository:
+
+```sh
+claude plugin marketplace add rfc1180/englessias
+claude plugin install englessias-hook@englessias
+```
+
+The plugin registers `UserPromptSubmit` automatically and returns `{}` silently if the binary or glossary is missing. (If you want a skill-only plugin with no hooks and no binary, install `project-glossary@englessias`.)
+
+### Option 2: Manual hook configuration (Claude Code and Codex CLI)
+
 After reviewing the command, merge this example into the appropriate settings for the agent you use. Replace the sample executable path with the absolute path returned by `command -v englessias`. Back up the file, keep existing handlers and avoid duplicate registrations.
 
 ```json

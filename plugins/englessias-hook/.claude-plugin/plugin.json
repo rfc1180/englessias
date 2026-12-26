@@ -1,0 +1,23 @@
+{
+  "name": "englessias-hook",
+  "version": "1.0.0",
+  "description": "Automatic UserPromptSubmit hook for Claude Code powered by the local englessias glossary binary.",
+  "author": {
+    "name": "rfc1180",
+    "url": "https://github.com/rfc1180"
+  },
+  "homepage": "https://github.com/rfc1180/englessias/tree/main/plugins/englessias-hook",
+  "repository": "https://github.com/rfc1180/englessias",
+  "license": "MIT",
+  "keywords": [
+    "englessias",
+    "hooks",
+    "user-prompt-submit",
+    "project-glossary",
+    "russian"
+  ],
+  "network": {
+    "hosts": []
+  },
+  "icon": "./assets/icon.png"
+}

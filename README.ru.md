@@ -72,7 +72,16 @@ go install github.com/rfc1180/englessias/cmd/englessias@v0.8.0
 
 ## Подключение к агенту
 
-[Инструкция для Claude Code и Codex CLI](docs/project-glossary.md#connect-a-local-agent) показывает, как передать подсказку агенту и проверить доставку. Сначала проверьте вывод программы. Затем настройте `UserPromptSubmit` и подтвердите подключение в Codex.
+**Claude Code (через плагин — без ручной правки `settings.json`):** после установки бинарника `englessias` подключите хук `UserPromptSubmit` из маркетплейса этого репозитория:
+
+```sh
+claude plugin marketplace add rfc1180/englessias
+claude plugin install englessias-hook@englessias
+```
+
+Если нужен только навык без хуков и без бинарника, ставьте `project-glossary@englessias`.
+
+**Ручное подключение (Claude Code и Codex CLI):** [инструкция](docs/project-glossary.md#connect-a-local-agent) показывает, как проверить вывод программы, прописать `UserPromptSubmit` вручную (`~/.claude/settings.json` или `~/.codex/hooks.json`) и подтвердить подключение в Codex.
 
 Для короткой пробы можно установить [навык](skills/englessias-project-glossary/SKILL.md) в текущий проект. Сама программа устанавливается отдельно.
 

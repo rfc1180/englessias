@@ -72,7 +72,16 @@ The first lookup returns the repository URL. The next two return the file path, 
 
 ## Connect your agent
 
-Follow the [Claude Code and Codex CLI setup guide](docs/project-glossary.md#connect-a-local-agent) to preview the hook, add a `UserPromptSubmit` handler and check delivery. Codex requires a hook review. The [BlueFin example](docs/project-glossary.md#keep-a-project-name-out-of-ordinary-conversation) shows how to suppress a false match.
+**Claude Code (plugin — no manual `settings.json` edit):** once the `englessias` binary is installed (`install.sh`, `go install`, or a release archive), install the hook plugin from this repository's marketplace:
+
+```sh
+claude plugin marketplace add rfc1180/englessias
+claude plugin install englessias-hook@englessias
+```
+
+Want a skill-only glossary with **no hooks and no CLI binary**? Install `project-glossary@englessias` instead.
+
+**Manual setup (Claude Code and Codex CLI):** follow the [setup guide](docs/project-glossary.md#connect-a-local-agent) to preview the hook, register a `UserPromptSubmit` handler (`~/.claude/settings.json` or `~/.codex/hooks.json`), and check delivery. Codex requires a hook review. The [BlueFin example](docs/project-glossary.md#keep-a-project-name-out-of-ordinary-conversation) shows how to suppress a false match.
 
 To let an agent run the example for you, add the [quick skill](skills/englessias-project-glossary/SKILL.md) to the current project. Install the CLI separately.
 

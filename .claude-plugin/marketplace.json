@@ -9,6 +9,12 @@
   },
   "plugins": [
     {
+      "name": "englessias-hook",
+      "source": "./plugins/englessias-hook",
+      "description": "Automatic UserPromptSubmit hook for Claude Code powered by the local englessias glossary binary.",
+      "category": "productivity"
+    },
+    {
       "name": "project-glossary",
       "source": "./plugins/project-glossary",
       "description": "Find a file or code symbol by its team nickname. Check project aliases in English or Russian without reading chat history.",
