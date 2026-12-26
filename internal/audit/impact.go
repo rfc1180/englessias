@@ -2,6 +2,8 @@ package audit
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/rfc1180/englessias/internal/config"
@@ -33,6 +36,7 @@ type ImpactOptions struct {
 	Days          int
 	Limit         int
 	Base          string
+	MetricsOnly   bool
 	PostChatFiles []ChatFileRef
 	Sources       []config.SourceSpec
 }
@@ -87,6 +91,11 @@ type BeforeAfterReport struct {
 	BaselineDate                string                `json:"baseline_date,omitempty"`
 	BaselineSessions            int                   `json:"baseline_sessions,omitempty"`
 	PostSessions                int                   `json:"post_sessions,omitempty"`
+	BaselineSources             map[string]int        `json:"baseline_sources,omitempty"`
+	PostSources                 map[string]int        `json:"post_sources,omitempty"`
+	BaselineMsgsPerChat         float64               `json:"baseline_msgs_per_chat,omitempty"`
+	PostMsgsPerChat             float64               `json:"post_msgs_per_chat,omitempty"`
+	ComparabilityWarning        string                `json:"comparability_warning,omitempty"`
 	BaselineFrictionPct         float64               `json:"baseline_friction_pct,omitempty"`
 	PostFrictionPct             float64               `json:"post_friction_pct,omitempty"`
 	DeltaFrictionPct            float64               `json:"delta_friction_pct,omitempty"`
@@ -220,7 +229,7 @@ func FormatAgentCounts(agents map[string]int) string {
 	return strings.Join(parts, ", ")
 }
 
-func computeObserved(mpath string, days int) (ObservedMetrics, map[string]int) {
+func computeObserved(mpath string, days int) (ObservedMetrics, map[string]int, map[string][]TriggerHitCount) {
 	cutoffTS := float64(time.Now().Unix()) - float64(days)*86400.0
 	stages, matchTypes, topTerms := make(map[string]int), make(map[string]int), make(map[string]int)
 	agents := make(map[string]int)
@@ -293,6 +302,7 @@ func computeObserved(mpath string, days int) (ObservedMetrics, map[string]int) {
 		avgTok = round1(float64(totalHintTokens) / float64(totalHintsFired))
 	}
 	helped := make([]TermHitCount, 0, len(topTerms))
+	allTermTriggers := make(map[string][]TriggerHitCount, len(termTriggers))
 	for term, cnt := range topTerms {
 		var trigs []TriggerHitCount
 		if tm := termTriggers[term]; len(tm) > 0 {
@@ -303,6 +313,7 @@ func computeObserved(mpath string, days int) (ObservedMetrics, map[string]int) {
 			slices.SortFunc(trigs, func(a, b TriggerHitCount) int {
 				return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(a.Token, b.Token), cmp.Compare(a.MatchType, b.MatchType))
 			})
+			allTermTriggers[term] = trigs
 			trigs = trigs[:min(len(trigs), 5)]
 		}
 		helped = append(helped, TermHitCount{Term: term, Count: cnt, Triggers: trigs})
@@ -318,7 +329,7 @@ func computeObserved(mpath string, days int) (ObservedMetrics, map[string]int) {
 		HookTaxTokens: totalHintTokens, AvgTokensPerHint: avgTok,
 		LatencyMS: LatencySummary{percentile(latAll, 50), percentile(latAll, 95), percentile(latS1, 50)},
 		Agents:    agents, Stages: stages, MatchTypes: matchTypes, TopHelpedTerms: helped[:min(len(helped), 15)],
-	}, topTerms
+	}, topTerms, allTermTriggers
 }
 
 func isShortOrHomonymEntry(e lexicon.TermEntry, langs []string) bool {
@@ -337,7 +348,27 @@ func isShortOrHomonymEntry(e lexicon.TermEntry, langs []string) bool {
 	return false
 }
 
-func computeLexiconHygiene(obs ObservedMetrics, termHits map[string]int, root string, langs []string) ([]TermHygieneRecord, int, []string) {
+// triggeredByShortOrHomonym checks whether observed triggers for term actually came from short (<=4 rune)
+// or common single-word forms rather than multi-word phrases or long distinct tokens.
+func triggeredByShortOrHomonym(trigs []TriggerHitCount, langs []string) bool {
+	total, risky := 0, 0
+	for _, tr := range trigs {
+		total += tr.Count
+		if tr.MatchType == "phrase" {
+			continue
+		}
+		nt := strings.TrimSpace(linguistics.NormalizeText(tr.Token))
+		if nt == "" || strings.ContainsRune(nt, ' ') {
+			continue
+		}
+		if utf8.RuneCountInString(nt) <= 4 || linguistics.IsCommonVerbOrWord(nt, langs) {
+			risky += tr.Count
+		}
+	}
+	return total > 0 && risky >= 10 && float64(risky)/float64(total) >= 0.25
+}
+
+func computeLexiconHygiene(obs ObservedMetrics, termHits map[string]int, termTriggers map[string][]TriggerHitCount, root string, langs []string) ([]TermHygieneRecord, int, []string) {
 	entries, _ := lexicon.Load(root, false)
 	entryByNorm := make(map[string]lexicon.TermEntry, len(entries))
 	for _, e := range entries {
@@ -355,7 +386,14 @@ func computeLexiconHygiene(obs ObservedMetrics, termHits map[string]int, root st
 		entry, hasEntry := entryByNorm[strings.TrimSpace(linguistics.NormalizeText(term))]
 		guarded := hasEntry && (len(entry.When) > 0 || len(entry.NotWhen) > 0)
 		highShare := hits >= 5 && sharePct >= 20.0
-		unguardedRisk := hits >= 10 && hasEntry && !guarded && isShortOrHomonymEntry(entry, langs)
+		var unguardedRisk bool
+		if hits >= 10 && hasEntry && !guarded {
+			if trigs := termTriggers[term]; len(trigs) > 0 {
+				unguardedRisk = triggeredByShortOrHomonym(trigs, langs)
+			} else {
+				unguardedRisk = isShortOrHomonymEntry(entry, langs)
+			}
+		}
 		if highShare || unguardedRisk {
 			reason := "high_trigger_share"
 			if !highShare {
@@ -403,7 +441,49 @@ func computeLexiconHygiene(obs ObservedMetrics, termHits map[string]int, root st
 	return noisy, staleCount, staleSample
 }
 
+type impactPostCache struct {
+	Key     string      `json:"key"`
+	SavedAt int64       `json:"saved_at"`
+	Post    AuditReport `json:"post"`
+}
+
+const impactCacheTTLSec = 300
+
+func impactCacheKey(bTS float64, limit int, sources []config.SourceSpec, skipPrefixes []string) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "v2|%.3f|%d|", bTS, limit)
+	for _, s := range sources {
+		fmt.Fprintf(h, "%s=%s;", s.Name, s.EffectivePattern())
+	}
+	for _, p := range skipPrefixes {
+		fmt.Fprintf(h, "sp:%s;", strings.ToLower(strings.TrimSpace(p)))
+	}
+	return hex.EncodeToString(h.Sum(nil))[:24]
+}
+
+func buildComparabilityWarning(bSources, pSources map[string]int, bSessions, pSessions int, bMsgs, pMsgs float64) string {
+	var reasons []string
+	if pSessions > 0 && len(bSources) > 0 && len(pSources) > 0 {
+		for src, cnt := range pSources {
+			share := float64(cnt) / float64(pSessions)
+			if share >= 0.25 && bSources[src] == 0 {
+				reasons = append(reasons, fmt.Sprintf("source %q is %.0f%% of post chats (%d/%d) but absent in baseline", src, share*100, cnt, pSessions))
+			}
+		}
+	}
+	if bMsgs >= 3.0 && pMsgs > 0 && pMsgs < bMsgs*0.5 {
+		reasons = append(reasons, fmt.Sprintf("avg messages/chat dropped from %.1f to %.1f (possible short/delegated session dilution)", bMsgs, pMsgs))
+	}
+	if len(reasons) == 0 {
+		return ""
+	}
+	return "Samples not directly comparable: " + strings.Join(reasons, "; ") + ". Re-run `englessias audit --save-baseline` on matching sources for a clean apples-to-apples delta."
+}
+
 func computeBeforeAfter(opts ImpactOptions, root string, cfg config.Config, langs []string) BeforeAfterReport {
+	if opts.MetricsOnly {
+		return BeforeAfterReport{Status: "skipped", Message: "Transcript before/after scan skipped (--metrics-only)."}
+	}
 	raw, err := os.ReadFile(filepath.Join(root, "baseline.json"))
 	var baseline AuditReport
 	if err != nil || json.Unmarshal(raw, &baseline) != nil || (baseline.GeneratedAt == "" && baseline.BaselineTS <= 0) {
@@ -426,7 +506,33 @@ func computeBeforeAfter(opts ImpactOptions, root string, cfg config.Config, lang
 	if limit <= 0 {
 		limit = max(80, min(500, bSessions))
 	}
-	post := RunAudit(AuditOptions{Limit: limit, Base: root, ChatFiles: opts.PostChatFiles, Sources: effSources, SinceTS: bTS, TopSessions: 10})
+	var post AuditReport
+	cachePath := filepath.Join(root, "impact_cache.json")
+	cacheKey := ""
+	cacheHit := false
+	if opts.PostChatFiles == nil {
+		cacheSources := effSources
+		if cacheSources == nil {
+			cacheSources = cfg.HistorySources
+		}
+		if len(cacheSources) > 0 {
+			cacheKey = impactCacheKey(bTS, limit, cacheSources, cfg.SkipPrefixes)
+			if cb, cerr := os.ReadFile(cachePath); cerr == nil {
+				var cached impactPostCache
+				if json.Unmarshal(cb, &cached) == nil && cached.Key == cacheKey && time.Now().Unix()-cached.SavedAt <= impactCacheTTLSec {
+					post, cacheHit = cached.Post, true
+				}
+			}
+		}
+	}
+	if !cacheHit {
+		post = RunAudit(AuditOptions{Limit: limit, Base: root, ChatFiles: opts.PostChatFiles, Sources: effSources, SinceTS: bTS, TopSessions: 10})
+		if cacheKey != "" {
+			if rawCache, merr := json.Marshal(impactPostCache{Key: cacheKey, SavedAt: time.Now().Unix(), Post: post}); merr == nil {
+				_ = config.AtomicWriteFile(cachePath, rawCache, 0o600)
+			}
+		}
+	}
 	newCands := findNewCandidateTerms(post, root, langs, 10)
 	if post.SessionsScanned < minPostSessions {
 		return BeforeAfterReport{
@@ -443,8 +549,14 @@ func computeBeforeAfter(opts ImpactOptions, root string, cfg config.Config, lang
 	pSecPerChat := round1(pWallSec / float64(post.SessionsScanned))
 	bTokPerChat := int(math.Round(float64(baseline.FrictionTokens) / float64(bSessions)))
 	pTokPerChat := int(math.Round(float64(post.FrictionTokens) / float64(post.SessionsScanned)))
+	bMsgsPerChat := round1(float64(baseline.UserMessages) / float64(bSessions))
+	pMsgsPerChat := round1(float64(post.UserMessages) / float64(post.SessionsScanned))
+	compWarn := buildComparabilityWarning(baseline.Sources, post.Sources, bSessions, post.SessionsScanned, bMsgsPerChat, pMsgsPerChat)
 	return BeforeAfterReport{
 		Status: "ready", BaselineDate: baseline.GeneratedAt, BaselineSessions: bSessions, PostSessions: post.SessionsScanned,
+		BaselineSources: baseline.Sources, PostSources: post.Sources,
+		BaselineMsgsPerChat: bMsgsPerChat, PostMsgsPerChat: pMsgsPerChat,
+		ComparabilityWarning: compWarn,
 		BaselineFrictionPct: bPct, PostFrictionPct: post.ChatsWithTermFrictionPct, DeltaFrictionPct: round1(post.ChatsWithTermFrictionPct - bPct),
 		BaselineTargetedSessions: baseline.TargetedSearchSessions, PostTargetedSessions: post.TargetedSearchSessions,
 		BaselineTargetedPct: bTargPct, PostTargetedPct: pTargPct, DeltaTargetedPct: round1(pTargPct - bTargPct),
@@ -465,8 +577,8 @@ func ComputeImpact(opts ImpactOptions) ImpactReport {
 	days, root := cmp.Or(opts.Days, 7), config.ResolveBase(opts.Base)
 	cfg, _ := config.Load(root, false)
 	langs := effectiveLangs(nil, cfg.Languages)
-	obs, termHits := computeObserved(filepath.Join(root, "metrics.jsonl"), days)
-	noisy, staleCount, staleSample := computeLexiconHygiene(obs, termHits, root, langs)
+	obs, termHits, termTriggers := computeObserved(filepath.Join(root, "metrics.jsonl"), days)
+	noisy, staleCount, staleSample := computeLexiconHygiene(obs, termHits, termTriggers, root, langs)
 	return ImpactReport{
 		WindowDays:       days,
 		Observed:         obs,
@@ -526,6 +638,9 @@ func FormatImpactMarkdown(rep ImpactReport) string {
 			})
 		}
 		lines = append(lines, RenderTable([]string{"Metric", "Before", "After", "Change"}, baRows, []string{"l", "r", "r", "r"}, nil, false)...)
+		if ba.ComparabilityWarning != "" {
+			lines = append(lines, "", "> **Note:** "+ba.ComparabilityWarning)
+		}
 	} else {
 		lines = append(lines, fmt.Sprintf("- **Status:** %s", cmp.Or(ba.Message, ba.Status)))
 	}
@@ -858,13 +973,15 @@ func checkLexiconGuards(entries []lexicon.TermEntry, langs []string) *GuardCheck
 			}
 		}
 		// 3. unguarded_short_alias: <=3-rune alias with both When and NotWhen empty.
+		// Explicit all-uppercase acronyms (VPS, DNS, MX, ИП), alphanumeric codes (2fa, PO1), and non-letter symbols are exempt.
 		if len(e.When) == 0 && len(e.NotWhen) == 0 {
 			for _, alias := range e.Aliases {
-				aNorm := strings.TrimSpace(linguistics.NormalizeText(alias))
+				trimmed := strings.TrimSpace(alias)
+				aNorm := strings.TrimSpace(linguistics.NormalizeText(trimmed))
 				if aNorm == "" || strings.Contains(aNorm, " ") {
 					continue
 				}
-				if utf8.RuneCountInString(aNorm) <= 3 {
+				if utf8.RuneCountInString(aNorm) <= 3 && !isExplicitShortAcronymOrSymbol(trimmed) {
 					addIssue(e.Term, alias, "", "unguarded_short_alias",
 						fmt.Sprintf("short alias %q (<=3 runes) has neither when: nor not_when: guard", alias))
 				}
@@ -881,6 +998,29 @@ func checkLexiconGuards(entries []lexicon.TermEntry, langs []string) *GuardCheck
 	})
 	gc.IssuesCount = len(gc.Issues)
 	return gc
+}
+
+// isExplicitShortAcronymOrSymbol reports whether a <=3-rune alias is written as an explicit
+// all-uppercase acronym ("VPS", "DNS", "MX", "ИП"), an alphanumeric code ("2fa", "b2c"), or a non-letter symbol ("※").
+func isExplicitShortAcronymOrSymbol(raw string) bool {
+	letters, uppers, digits := 0, 0, 0
+	for _, r := range raw {
+		if unicode.IsLetter(r) {
+			letters++
+			if unicode.IsUpper(r) {
+				uppers++
+			}
+		} else if unicode.IsDigit(r) {
+			digits++
+		}
+	}
+	if letters == 0 {
+		return true
+	}
+	if digits > 0 {
+		return true
+	}
+	return letters >= 2 && uppers == letters
 }
 
 // RunDoctor inspects ~/.englessias read-only without touching external configs.

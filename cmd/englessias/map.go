@@ -15,11 +15,15 @@ import (
 
 func cmdMap(args []string, stdout io.Writer) error {
 	var dir, format, outPath, checkPath string
+	var skillsDirs, binDirs, projectsDirs multiFlag
 	var limit int
 	var includeDocs, doImport, asJSON bool
 
-	_, err := parseFlags("map", args, stdout, 0, "englessias map [--dir DIR] [--format tsv|json|md] [--limit N] [--out FILE] [--import] [--check FILE]", func(fs *flag.FlagSet) {
+	_, err := parseFlags("map", args, stdout, 0, "englessias map [--dir DIR | --skills-dir DIR --bin-dir DIR --projects-dir DIR] [--format tsv|json|md] [--limit N] [--out FILE] [--import] [--check FILE]", func(fs *flag.FlagSet) {
 		fs.StringVar(&dir, "dir", ".", "Repository or project directory to scan offline.")
+		fs.Var(&skillsDirs, "skills-dir", "Explicit directory of agent skills (*/SKILL.md) to map (repeatable).")
+		fs.Var(&binDirs, "bin-dir", "Explicit directory of documented CLI scripts to map (repeatable).")
+		fs.Var(&projectsDirs, "projects-dir", "Explicit directory of git repositories (*/.git + README.md) to map (repeatable).")
 		fs.StringVar(&format, "format", "tsv", "Output format: tsv (project-glossary.tsv), json, or md.")
 		fs.IntVar(&limit, "limit", 40, "Maximum number of glossary entries to output.")
 		fs.BoolVar(&includeDocs, "include-docs", true, "Include top-level Markdown guides alongside code modules and symbols.")
@@ -63,11 +67,21 @@ func cmdMap(args []string, stdout io.Writer) error {
 		return fmt.Errorf("unsupported --format %q: use tsv, json, or md", format)
 	}
 
-	rep, err := codemap.Scan(codemap.Options{
-		Dir:         dir,
-		Limit:       limit,
-		IncludeDocs: includeDocs,
-	})
+	var rep codemap.Report
+	if len(skillsDirs) > 0 || len(binDirs) > 0 || len(projectsDirs) > 0 {
+		rep, err = codemap.ScanWorkspace(codemap.WorkspaceOptions{
+			SkillsDirs:   skillsDirs,
+			BinDirs:      binDirs,
+			ProjectsDirs: projectsDirs,
+			Limit:        limit,
+		})
+	} else {
+		rep, err = codemap.Scan(codemap.Options{
+			Dir:         dir,
+			Limit:       limit,
+			IncludeDocs: includeDocs,
+		})
+	}
 	if err != nil {
 		return err
 	}

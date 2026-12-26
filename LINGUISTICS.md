@@ -72,13 +72,15 @@ As a result, a single short tool name (`git`, `api`, `k8s`, `pg`, `pr`) explodes
 - **Term splits:** STT breaks unfamiliar technical words apart: `"кубер нетис"` → `Kubernetes`, `"пост гре"` → `PostgreSQL`, `"веб хук"` → `Webhook`. Adjacent 2-word and 3-word combinations are checked directly, stemmed, and phonetically.
 - **Spoken / spelled-out English acronyms:** 2–5 adjacent spoken Cyrillic letter names assemble into ASCII acronyms (`эс кью эль → sql`, `эс эс эйч → ssh`, `ди эн эс → dns`, `си эл ай → cli`, `ай ди и → ide`) and match strictly against exact/joined lexicon keys with `passesContext` enforced.
 
-### 5. Bounded Typo Tolerance (Damerau-Levenshtein)
-- **Examples:** `кубернетси` → `Kubernetes`, `постгрсе` → `PostgreSQL`.
+### 5. Bounded Typo Tolerance (Damerau-Levenshtein) & Everyday-Word Shield
+- **Examples:** `кубернетси` → `Kubernetes`, `постгрсе` → `PostgreSQL`, `постгреесм` → `PostgreSQL`.
 - **Rule:** Max 1 edit (including adjacent transposition) for 5–7 rune words; max 2 edits for 8+ rune words (both query token and lexicon form must be ≥ 5 runes). Short 5-rune words must share the first rune, best confidence per term is kept across all aliases, URLs/file paths are excluded, and common words/verbs (including their stems) are shielded.
+- **Russian everyday-word Bloom filter (`internal/linguistics/ruwords.bin`):** ~1% false-positive Bloom filter built strictly from the intersection of two MIT-licensed public datasets — `danakt/russian-words` (`russian.txt`, MIT) and `hermitdave/FrequencyWords` (`content/2018/ru/ru_full.txt`, MIT, `freq >= 5`, 237,989 inflected Russian word forms, zero plaintext stored). Shields real Russian words from fuzzy typo, dictation-glue, aspect-prefix, and embedded-substring misfires. Reproducible via `go run ./internal/linguistics/ruwordsgen --dict russian.txt --freq ru_full.txt --min-freq 5`.
+- **Forward Russian declension (`internal/linguistics/ruforms.go`):** generates full singular/plural case forms for Russian names (`-й`, `-ь`, `-ка`, fleeting vowels, `-ий`, verb-like names) while skipping real imperative verbs (`делай`, `читай`).
 
 ### 6. Wrong Keyboard Layout (e.g., QWERTY ↔ ЙЦУКЕН)
 - **Examples:** `пше` → `git`, `л8ы` → `k8s`, `r8c` → `к8с`, `{hjv` → `хром`, `,'r` → `бэк`, `dt,` → `веб`.
-- **Rule:** Raw whitespace tokens (preserving punctuation keys `, . ; ' [ ] { } :` that map to Cyrillic letters `б ю ж э х ъ`) are checked BEFORE tokenization strips punctuation, alongside clean token-level checks supporting digits (`k8s`/`к8с`). Checked strictly against exact/stemmed lexicon keys (zero fuzzy chaining).
+- **Rule:** Raw whitespace tokens (preserving punctuation keys `, . ; ' [ ] { } :` that map to Cyrillic letters `б ю ж э х ъ`) are checked BEFORE tokenization strips punctuation, while skipping normal words followed by ordinary sentence punctuation (`keys.`, `test,`) and common short ASCII abbreviations (`ltd`, `org`). Checked strictly against exact/stemmed lexicon keys (zero fuzzy chaining).
 - **Implementation:** `internal/linguistics/layout.go`.
 
 ### 7. Colloquial Shortenings & Workspace Slang

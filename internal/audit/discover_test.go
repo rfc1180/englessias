@@ -514,7 +514,7 @@ func TestAcronymsShortUtterancesAndUncoveredResidual(t *testing.T) {
 	// - BillingLedger with alias "billing_ledger" AND Ref -> covers search target!
 	// - InvoiceWorker with alias "invoice_worker" WITHOUT Ref -> MUST remain in recurring_search_targets!
 	_, err := lexicon.Save([]lexicon.TermEntry{
-		{Term: "Zephyrus", Meaning: "Internal build orchestrator", Aliases: []string{"зефирус"}},
+		{Term: "Zephyrus", Meaning: "Internal build coordinator", Aliases: []string{"зефирус"}},
 		{Term: "K8s", Meaning: "Kubernetes cluster", Aliases: []string{"к8с"}},
 		{Term: "NightlyRun", Meaning: "Nightly verification sweep", Aliases: []string{"ночной прогон"}, Kind: "phrase"},
 		{Term: "DeepDive", Meaning: "Go deeper into technical details", Aliases: []string{"разверни", "по плану"}, Kind: "phrase"},
@@ -665,7 +665,7 @@ func TestUncoveredFiltersPrepCoveredTwoGramsAndMarksNeedsRef(t *testing.T) {
 	}
 
 	_, err := lexicon.Save([]lexicon.TermEntry{
-		{Term: "Zephyrus", Meaning: "Internal build orchestrator", Aliases: []string{"зефирус"}},
+		{Term: "Zephyrus", Meaning: "Internal build coordinator", Aliases: []string{"зефирус"}},
 		{Term: "Docker", Meaning: "Container runtime", Aliases: []string{"докер"}},
 	}, base)
 	if err != nil {

@@ -1,5 +1,5 @@
 {
-  "version": "englessias 0.5.1",
+  "version": "englessias 0.8.0",
   "cases": 120,
   "terms": 40,
   "cases_sha256_lf": "599a580267f073b8eae747a543f4f67bf0fe1eec684d5b374e7e8a90046a4b33",
@@ -51,24 +51,21 @@
           "total": 40
         },
         "spoken": {
-          "correct": 35,
+          "correct": 34,
           "total": 40
         },
         "negative": {
-          "correct": 30,
+          "correct": 32,
           "total": 40
         }
       },
-      "correct": 105,
-      "irrelevant_prompts_with_hints": 10,
+      "correct": 106,
+      "irrelevant_prompts_with_hints": 8,
       "check_context_lines": [
         15,
-        17,
         19,
         59,
-        65,
-        84,
-        85
+        65
       ]
     }
   ],
@@ -551,6 +548,11 @@
     ],
     "englessias": [
       {
+        "line": 17,
+        "expected": "Prometheus",
+        "received": []
+      },
+      {
         "line": 29,
         "expected": "MySQL",
         "received": []
@@ -574,20 +576,6 @@
         "line": 51,
         "expected": "Gemini CLI",
         "received": []
-      },
-      {
-        "line": 84,
-        "expected": "-",
-        "received": [
-          "Prometheus"
-        ]
-      },
-      {
-        "line": 85,
-        "expected": "-",
-        "received": [
-          "Prometheus"
-        ]
       },
       {
         "line": 86,

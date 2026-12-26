@@ -37,7 +37,7 @@ type auditRegexSet struct {
 
 var (
 	routineTechWords   = linguistics.WordSet(`api json jsonl yaml yml toml xml html http https css sql git file files dir test tests main init diff log logs path port host url uri ssh ssl tls dns tcp udp cpu ram gpu ssd env src bin tmp app web dev cli sdk utf ascii regex grep ripgrep find bash zsh npm pip node python script config status error debug info warn true false null none build check code line text data list name type value key item user func class import export return async await const index query token tokens server client branch commit bytes truncated com org net www run_command read_file write_file edit_file stdout stderr stdin exit output current existing exists required completes cover evidence documents scope context runtime worktree browser exec scratch antigravity-cli user_input tool_calls system_message planner_response tool_result tool_output session_meta turn_context event_msg response_item input_text output_text function_call custom_tool_call tool_use cache session sessions progress private public markdown`)
-	auditCommonRuWords = linguistics.WordSet(`кэш кеш кэша кеша кэшу кешу кэше кеше кэшем кешем кэшей кешей исследование исследования исследований исследовать исследуй исследовал исследовала исследовали исследовании исследованию исследованием исследованиям исследованиях компания компании компаний компаниям компанию компанией компаниею компаниями компаниях почта почты почте почту почтой почтою почтам почтами почтах почти превью архив архива архиву архиве архивом архивы архивов архивам архивах архивами архивный архивная архивное архивные архивного архивных мышление мышления мышлению мышлении мышлением леверидж левериджа левериджу левериджем леверидже левериджи`)
+	auditCommonRuWords = linguistics.WordSet(`кэш кеш кэша кеша кэшу кешу кэше кеше кэшем кешем кэшей кешей исследование исследования исследований исследовать исследуй исследовал исследовала исследовали исследовании исследованию исследованием исследованиям исследованиях компания компании компаний компаниям компанию компанией компаниею компаниями компаниях почта почты почте почту почтой почтою почтам почтами почтах почти превью архив архива архиву архиве архивом архивы архивов архивам архивах архивами архивный архивная архивное архивные архивного архивных мышление мышления мышлению мышлении мышлением подход подхода подходу подходом подходе подходы`)
 
 	// Strictly inflectional Russian noun/adjective case endings for unsupervised audit clustering
 	// (no trailing "-с" or derivational "-н" stripping, avoiding false merges between unrelated stems).
@@ -47,7 +47,7 @@ var (
 
 	getAuditRe = sync.OnceValue(func() auditRegexSet {
 		return auditRegexSet{
-			clarification:    regexp.MustCompile(`(?i)(?:я\s+имел(?:а)?\s+в\s+виду|имелось\s+в\s+виду|имею\s+в\s+виду\s+не\s+|я\s+сказал(?:а)?\s+\S+\s*,?\s*а\s+(?:написал[ао]?|распознал[ао]?|вышло)|вместо\s+\S+\s+(?:написал[ао]?|распознал[ао]?|вышло|получилось)|диктовк\p{L}*\s+(?:криво|неправильно|переврал\p{L}*|испортил\p{L}*|написал\p{L}*)|не\s+то\s*,?\s*я\s+(?:про|имел)|это\s+не\s+про\s+\S+\s*,?\s*а\s+про\s+|i\s+meant\s+|not\s+\S+\s*,\s*i\s+mean|what\s+i\s+meant\s+(?:was|is)|dictation\s+(?:wrote|typed|mangled)|me\s+refiero\s+a|quise\s+decir|no\s+me\s+refiero|quer[ií]a\s+decir|ich\s+meinte|statt\s+\S+\s+schrieb|damit\s+meinte\s+ich|je\s+voulais\s+dire|je\s+parlais\s+de|je\s+ne\s+parle\s+pas\s+de|eu\s+quis\s+dizer|mia[łl](?:em|am)\s+na\s+my[śs]li|chodzi[łl]o\s+mi\s+o|я\s+мав\s+на\s+увазі|я\s+мала\s+на\s+увазі|малося\s+на\s+увазі)`),
+			clarification:    regexp.MustCompile(`(?i)(?:я\s+имел(?:а)?\s+в\s+виду|имелось\s+в\s+виду|имею\s+в\s+виду\s+не\s+|я\s+сказал(?:а)?\s+\S+\s*,?\s*а\s+(?:написал[ао]?|распознал[ао]?|вышло)|вместо\s+\S+\s+(?:написал[ао]?|распознал[ао]?|вышло|получилось)|диктовк\p{L}*\s+(?:криво|неправильно|переврал\p{L}*|испортил\p{L}*|написал\p{L}*)|(?:не\s+то|нет)[.,!]?\s+я\s+(?:про|имел)|это\s+не\s+про\s+\S+\s*,?\s*а\s+про\s+|i\s+meant\s+|not\s+\S+\s*,\s*i\s+mean|what\s+i\s+meant\s+(?:was|is)|dictation\s+(?:wrote|typed|mangled)|me\s+refiero\s+a|quise\s+decir|no\s+me\s+refiero|quer[ií]a\s+decir|ich\s+meinte|statt\s+\S+\s+schrieb|damit\s+meinte\s+ich|je\s+voulais\s+dire|je\s+parlais\s+de|je\s+ne\s+parle\s+pas\s+de|eu\s+quis\s+dizer|mia[łl](?:em|am)\s+na\s+my[śs]li|chodzi[łl]o\s+mi\s+o|я\s+мав\s+на\s+увазі|я\s+мала\s+на\s+увазі|малося\s+на\s+увазі)`),
 			agentConfusion:   regexp.MustCompile(`(?i)(?:что\s+вы\s+имеете\s+в\s+виду|не\s+наш[её]л\s+упоминаний|непонятн\p{L}+\s+термин|уточните\s*,?\s*что\s+такое|не\s+уверен\s*,?\s*что\s+такое|what\s+do\s+you\s+mean\s+by|couldn'?t\s+find\s+any\s+reference\s+to|not\s+sure\s+what\s+you\s+mean\s+by|a\s+qu[eé]\s+te\s+refieres\s+con|no\s+encontr[eé]\s+ninguna\s+referencia\s+a|was\s+meinst\s+du\s+mit|was\s+meinen\s+sie\s+mit|konnte\s+keinen\s+hinweis\s+auf|que\s+veux[- ]tu\s+dire\s+par|que\s+voulez[- ]vous\s+dire\s+par|je\s+n'ai\s+trouv[eé]\s+aucune\s+r[eé]f[eé]rence|o\s+que\s+voc[eê]\s+quer\s+dizer\s+com|co\s+masz\s+na\s+my[śs]li\s+przez|що\s+ви\s+маєте\s+на\s+увазі|не\s+знайшов\s+згадок)`),
 			xmlTag:           regexp.MustCompile(`<[^>]{1,200}>`),
 			redactedTag:      regexp.MustCompile(`<REDACTED:[^>]+>`),
@@ -103,7 +103,7 @@ func MatchClarification(text string) bool {
 	}
 	low := strings.ToLower(text)
 	if !hasAnySubstr(low,
-		"в виду", "сказал", "вместо", "диктовк", "не то", "не про",
+		"в виду", "сказал", "вместо", "диктовк", "не то", "не про", "я про ",
 		"meant", "mean", "dictation", "refiero", "decir", "meinte", "statt",
 		"voulais", "parl", "dizer", "my", "chodzi", "уваз",
 	) {
@@ -508,6 +508,7 @@ type AuditOptions struct {
 	Sources                            []config.SourceSpec
 	SinceTS                            float64
 	Languages                          []string
+	SkipPrefixes                       []string
 }
 
 // FrictionSessionRecord summarizes a high-friction session.
@@ -667,6 +668,28 @@ func RunAudit(opts AuditOptions) AuditReport {
 	}
 	cfg, _ := config.Load(opts.Base, false)
 	langs, sourcesUsed, files := effectiveLangs(opts.Languages, cfg.Languages), opts.Sources, opts.ChatFiles
+	skipPrefixes := opts.SkipPrefixes
+	if skipPrefixes == nil {
+		skipPrefixes = cfg.SkipPrefixes
+	}
+	normSkipPrefixes := make([]string, 0, len(skipPrefixes))
+	for _, p := range skipPrefixes {
+		if lp := strings.ToLower(strings.TrimSpace(p)); lp != "" {
+			normSkipPrefixes = append(normSkipPrefixes, lp)
+		}
+	}
+	matchesSkipPrefix := func(prompt string) bool {
+		if len(normSkipPrefixes) == 0 {
+			return false
+		}
+		low := strings.ToLower(strings.TrimSpace(prompt))
+		for _, p := range normSkipPrefixes {
+			if strings.HasPrefix(low, p) {
+				return true
+			}
+		}
+		return false
+	}
 	if sourcesUsed == nil {
 		sourcesUsed = cfg.HistorySources
 	}
@@ -1423,6 +1446,10 @@ func RunAudit(opts AuditOptions) AuditReport {
 
 	parseFile := func(df datedFile) fileParseResult {
 		chat, info := parseTranscript(df.ref.App, df.ref.Path, opts.Full)
+		if chat != nil && len(chat.UserMessages) > 0 && matchesSkipPrefix(chat.UserMessages[0]) {
+			chat = nil
+			info.Automated = true
+		}
 		res := fileParseResult{app: df.ref.App, info: info}
 		if chat != nil {
 			res.analysis = analyzeChat(df.ref.App, chat)

@@ -58,6 +58,7 @@ type Config struct {
 	MaxHintsPerPrompt     int          `json:"max_hints_per_prompt"`
 	MaxHintChars          int          `json:"max_hint_chars"`
 	AllowInlineMemory     bool         `json:"allow_inline_memory"`
+	SkipPrefixes          []string     `json:"skip_prefixes,omitempty"` // openings of robot prompts that get no hints
 	HistorySources        []SourceSpec `json:"history_sources"`
 	HistorySourcesInvalid bool         `json:"-"`
 }
@@ -222,6 +223,7 @@ func Load(base string, strict bool) (Config, error) {
 	decodeField(top, "max_hints_per_prompt", func(v int) bool { return v > 0 }, &cfg.MaxHintsPerPrompt)
 	decodeField(top, "max_hint_chars", func(v int) bool { return v >= 80 }, &cfg.MaxHintChars)
 	decodeField(top, "allow_inline_memory", nil, &cfg.AllowInlineMemory)
+	decodeField(top, "skip_prefixes", nil, &cfg.SkipPrefixes)
 	if v, ok := top["history_sources"]; ok {
 		if t := strings.TrimSpace(string(v)); t != "" && t != "null" {
 			var list []SourceSpec

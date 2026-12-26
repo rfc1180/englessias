@@ -82,6 +82,7 @@ func ResolvePromptExplain(prompt, sessionID string, invocationNum int, base stri
 // without touching metrics.jsonl, receipts, matcher.cache, or inline memory state.
 func ResolvePromptStateless(prompt string, m *matcher.Matcher, maxHints, maxChars int) ResolveResult {
 	t0 := time.Now()
+	prompt = stripServiceBlocks(prompt)
 	if strings.TrimSpace(prompt) == "" {
 		return emptyResult("noop", t0)
 	}
@@ -94,9 +95,8 @@ func ResolvePromptStateless(prompt string, m *matcher.Matcher, maxHints, maxChar
 	if maxChars < 80 {
 		maxChars = 650
 	}
-	rawHits := m.MatchPrompt(prompt, maxHints)
-	candidates := make([]matcher.MatchHit, min(len(rawHits), maxHints))
-	copy(candidates, rawHits[:len(candidates)])
+	rawHits := m.MatchPrompt(prompt, maxHints+4)
+	candidates := selectTopCandidates(rawHits, maxHints)
 	for i := range candidates {
 		if ref := candidates[i].Entry.Ref; ref != "" && !isUsableRef(ref) {
 			candidates[i].Entry.Ref = ""
@@ -148,11 +148,18 @@ func resolvePrompt(prompt, sessionID string, invocationNum int, base string, rec
 	}
 	root := config.ResolveBase(base)
 	cfg, _ := config.Load(root, false)
+	if isAutomatedPrompt(prompt) {
+		return finish(emptyResult("skip_robot", t0), agent, root, recordMetrics)
+	}
+	prompt = stripServiceBlocks(prompt)
 	if strings.TrimSpace(prompt) == "" {
 		return finish(emptyResult("noop", t0), agent, root, recordMetrics)
 	}
 	if privacy.IsOptOut(prompt) {
 		return finish(emptyResult("opt_out", t0), agent, root, recordMetrics)
+	}
+	if hasSkipPrefix(prompt, cfg.SkipPrefixes) {
+		return finish(emptyResult("skip_robot", t0), agent, root, recordMetrics)
 	}
 
 	var memAction, justRememberedKey string
@@ -175,6 +182,14 @@ func resolvePrompt(prompt, sessionID string, invocationNum int, base string, rec
 		maxChars = 650
 	}
 	seenKeys := loadSessionSeenKeys(root, sessionID)
+	var promptKey string
+	if sessionID != "" && memAction == "" {
+		sum := sha256.Sum256([]byte(strings.TrimSpace(prompt)))
+		promptKey = "__prompt:" + hex.EncodeToString(sum[:8])
+		if seenKeys[promptKey] {
+			return finish(emptyResult("dedup_skip", t0), agent, root, recordMetrics)
+		}
+	}
 	lexPath := lexicon.Path(root)
 	cachePath := filepath.Join(config.ResolveBase(root), "matcher.cache")
 	m := matcher.LoadOrBuild(lexPath, cachePath, cfg.Languages, func() ([]lexicon.TermEntry, error) {
@@ -198,8 +213,7 @@ func resolvePrompt(prompt, sessionID string, invocationNum int, base string, rec
 			s1Hits = append(s1Hits, h)
 		}
 	}
-	candidates := make([]matcher.MatchHit, min(len(s1Hits), maxHints))
-	copy(candidates, s1Hits[:len(candidates)])
+	candidates := selectTopCandidates(s1Hits, maxHints)
 	for i := range candidates {
 		if ref := candidates[i].Entry.Ref; ref != "" && !isUsableRef(ref) {
 			candidates[i].Entry.Ref = ""
@@ -207,9 +221,12 @@ func resolvePrompt(prompt, sessionID string, invocationNum int, base string, rec
 	}
 	hintText, emitted := matcher.FormatHintsWithEmitted(candidates, maxChars)
 	if sessionID != "" && len(emitted) > 0 {
-		keys := make([]string, len(emitted))
-		for i, h := range emitted {
-			keys[i] = linguistics.NormalizeText(h.Entry.Term)
+		keys := make([]string, 0, len(emitted)+1)
+		for _, h := range emitted {
+			keys = append(keys, linguistics.NormalizeText(h.Entry.Term))
+		}
+		if promptKey != "" && len(emitted) == len(s1Hits) {
+			keys = append(keys, promptKey)
 		}
 		persistSessionKeys(root, sessionID, keys)
 	}
@@ -263,14 +280,45 @@ func receiptPath(root, sessionID string) string {
 	return filepath.Join(root, "receipts", hex.EncodeToString(sum[:])[:16]+".txt")
 }
 
+func selectTopCandidates(hits []matcher.MatchHit, maxHints int) []matcher.MatchHit {
+	if len(hits) == 0 || maxHints <= 0 {
+		return nil
+	}
+	hasNonPhrase := slices.ContainsFunc(hits, func(h matcher.MatchHit) bool {
+		return lexicon.EffectiveKind(h.Entry.Kind) != "phrase"
+	})
+	out := make([]matcher.MatchHit, 0, min(len(hits), maxHints))
+	phrases := 0
+	for _, h := range hits {
+		if len(out) >= maxHints {
+			break
+		}
+		if lexicon.EffectiveKind(h.Entry.Kind) == "phrase" {
+			if hasNonPhrase && phrases >= 1 {
+				continue
+			}
+			phrases++
+		}
+		out = append(out, h)
+	}
+	return out
+}
+
 func loadSessionSeenKeys(root, sessionID string) map[string]bool {
 	if sessionID == "" {
 		return nil
 	}
-	if raw, err := os.ReadFile(receiptPath(root, sessionID)); err == nil {
-		return linguistics.WordSet(string(raw))
+	raw, err := os.ReadFile(receiptPath(root, sessionID))
+	if err != nil {
+		return nil
 	}
-	return nil
+	seen := make(map[string]bool)
+	for _, line := range strings.Split(string(raw), "\n") {
+		if k := strings.TrimSpace(line); k != "" {
+			seen[k] = true
+		}
+	}
+	return seen
 }
 
 func persistSessionKeys(root, sessionID string, newKeys []string) {
@@ -284,13 +332,15 @@ func persistSessionKeys(root, sessionID string, newKeys []string) {
 	}
 	rp := receiptPath(root, sessionID)
 	if config.AppendFile(rp, []byte(b.String()), 0o600) == nil {
-		pruneReceipts(filepath.Dir(rp), maxReceiptFiles)
+		if base := filepath.Base(rp); len(base) > 0 && base[0] == '0' {
+			pruneReceipts(filepath.Dir(rp), maxReceiptFiles)
+		}
 	}
 }
 
 func pruneReceipts(rDir string, maxFiles int) {
 	entries, err := os.ReadDir(rDir)
-	if err != nil || len(entries) <= maxFiles {
+	if err != nil || len(entries) <= maxFiles+40 {
 		return
 	}
 	type fileMtime struct {
@@ -374,6 +424,21 @@ var (
 	skipBoolKeys  = strings.Fields("is_background_agent isBackgroundAgent is_subagent isSubagent")
 	skipIDKeys    = strings.Fields("parent_agent_id parentAgentId subagent_id subagentId parentConversationId parent_conversation_id")
 
+	serviceBlockTags = []string{
+		"system-reminder",
+		"task-notification",
+		"side-sessions-event",
+		"ci-monitor-event",
+		"local-command-stdout",
+		"local-command-stderr",
+		"local-command-caveat",
+		"command-name",
+		"command-message",
+		"bash-input",
+		"bash-stdout",
+		"bash-stderr",
+	}
+
 	automatedPromptPrefixes = []string{
 		"<system_message>",
 		"<task-notification>",
@@ -382,6 +447,10 @@ var (
 		"<background_task>",
 		"<background-task>",
 		"<classifier>",
+		"[system notification",
+		"[request interrupted by user",
+		"this session is being continued from a previous conversation",
+		"base directory for this skill:",
 		"[message] ",
 		"[subagent]",
 		"[background]",
@@ -495,6 +564,49 @@ func isTruthy(val any) bool {
 	return false
 }
 
+// stripServiceBlocks removes harness-injected XML service blocks (e.g. <system-reminder>,
+// <task-notification>, <local-command-stdout>) without regex compilation overhead.
+func stripServiceBlocks(s string) string {
+	if !strings.ContainsRune(s, '<') {
+		return s
+	}
+	cur := s
+	for _, tag := range serviceBlockTags {
+		openPrefix := "<" + tag
+		closeTag := "</" + tag + ">"
+		searchFrom := 0
+		for searchFrom < len(cur) {
+			low := strings.ToLower(cur)
+			rel := strings.Index(low[searchFrom:], openPrefix)
+			if rel < 0 {
+				break
+			}
+			idx := searchFrom + rel
+			afterOpen := idx + len(openPrefix)
+			if afterOpen < len(cur) {
+				ch := cur[afterOpen]
+				if ch != '>' && ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r' && ch != '/' {
+					searchFrom = afterOpen
+					continue
+				}
+			}
+			gt := strings.IndexByte(cur[afterOpen:], '>')
+			if gt < 0 {
+				break
+			}
+			end := strings.Index(low[afterOpen+gt+1:], closeTag)
+			if end < 0 {
+				cur = strings.TrimSpace(cur[:idx])
+				break
+			}
+			cutEnd := afterOpen + gt + 1 + end + len(closeTag)
+			cur = cur[:idx] + " " + cur[cutEnd:]
+			searchFrom = idx
+		}
+	}
+	return strings.TrimSpace(cur)
+}
+
 func unwrapUserRequest(s string) string {
 	const openTag, closeTag = "<USER_REQUEST>", "</USER_REQUEST>"
 	if !strings.Contains(s, openTag) {
@@ -519,6 +631,17 @@ func unwrapUserRequest(s string) string {
 		rest = tail
 	}
 	return strings.Join(parts, "\n")
+}
+
+// hasSkipPrefix reports whether prompt opens like one of the user's own scheduled robots (config "skip_prefixes").
+func hasSkipPrefix(prompt string, prefixes []string) bool {
+	low := strings.ToLower(strings.TrimSpace(prompt))
+	for _, p := range prefixes {
+		if p = strings.ToLower(strings.TrimSpace(p)); p != "" && strings.HasPrefix(low, p) {
+			return true
+		}
+	}
+	return false
 }
 
 func isAutomatedPrompt(prompt string) bool {
@@ -617,6 +740,10 @@ func FormatHookResponse(fmtMode, additionalContext, hookEventName string) map[st
 }
 
 func detectHookAgent(resolvedMode string, payload map[string]any) string {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("ENGLESSIAS_AGENT"))) {
+	case "antigravity", "claude", "codex", "gemini":
+		return strings.ToLower(strings.TrimSpace(os.Getenv("ENGLESSIAS_AGENT")))
+	}
 	if resolvedMode == "antigravity" || isAntigravityPayload(payload) {
 		return "antigravity"
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -738,5 +739,60 @@ func TestDictionaryDirectiveSkipsHintsAndMemory(t *testing.T) {
 	}
 	if result := hooks.ResolvePrompt("проверь Docker", "", 0, root, false); result.Stage != "stage1_hit" {
 		t.Fatal("next request stayed muted")
+	}
+}
+
+func TestMultiWordSessionDedupAndPromptRepeat(t *testing.T) {
+	root := t.TempDir()
+	entries := []lexicon.TermEntry{
+		{Term: "Project Alpha", Meaning: "Main service workspace", Aliases: []string{"project alpha"}},
+		{Term: "Project", Meaning: "Generic project command", Aliases: []string{"project"}},
+		{Term: "Quick Note", Meaning: "Short behavioral reminder", Aliases: []string{"quick note"}, Kind: "phrase"},
+	}
+	if _, err := lexicon.Save(entries, root); err != nil {
+		t.Fatal(err)
+	}
+	sid := "multiword-dedup-sess"
+	r1 := hooks.ResolvePrompt("check project alpha and quick note", sid, 0, root, false)
+	if r1.Stage != "stage1_hit" || len(r1.MatchedTerms) < 2 {
+		t.Fatalf("turn 1 expected hits, got %+v", r1)
+	}
+	// Exact repeated prompt (e.g. wakeup turn) must skip immediately
+	r2 := hooks.ResolvePrompt("check project alpha and quick note", sid, 0, root, false)
+	if r2.Stage != "dedup_skip" || len(r2.MatchedTerms) != 0 {
+		t.Fatalf("turn 2 expected dedup_skip, got %+v", r2)
+	}
+	// Different prompt mentioning the same multi-word terms must stay deduplicated,
+	// while single-word "Project" must NOT be poisoned by "project alpha"
+	r3 := hooks.ResolvePrompt("another quick note about project alpha", sid, 0, root, false)
+	for _, term := range r3.MatchedTerms {
+		if term == "Project Alpha" || term == "Quick Note" {
+			t.Fatalf("turn 3 re-emitted multi-word term %q: %+v", term, r3)
+		}
+	}
+	r4 := hooks.ResolvePrompt("open project now", sid, 0, root, false)
+	if !slices.Contains(r4.MatchedTerms, "Project") && !slices.Contains(r1.MatchedTerms, "Project") {
+		t.Fatalf("single-word Project was poisoned by multi-word receipt: r1=%+v r4=%+v", r1, r4)
+	}
+}
+
+func TestPhraseCappedBehindProjectTerms(t *testing.T) {
+	root := t.TempDir()
+	entries := []lexicon.TermEntry{
+		{Term: "AlphaService", Meaning: "Primary backend", Aliases: []string{"alpha"}, Kind: "term"},
+		{Term: "BetaWorker", Meaning: "Queue worker", Aliases: []string{"beta"}, Kind: "term"},
+		{Term: "Be Brief", Meaning: "Style phrase A", Aliases: []string{"be brief"}, Kind: "phrase"},
+		{Term: "Go Ahead", Meaning: "Style phrase B", Aliases: []string{"go ahead"}, Kind: "phrase"},
+		{Term: "No Fluff", Meaning: "Style phrase C", Aliases: []string{"no fluff"}, Kind: "phrase"},
+	}
+	if _, err := lexicon.Save(entries, root); err != nil {
+		t.Fatal(err)
+	}
+	r := hooks.ResolvePrompt("be brief go ahead no fluff check alpha and beta", "tier-sess", 0, root, false)
+	if !slices.Contains(r.MatchedTerms, "AlphaService") || !slices.Contains(r.MatchedTerms, "BetaWorker") {
+		t.Fatalf("expected both project terms ahead of phrases, got %+v", r.MatchedTerms)
+	}
+	if len(r.MatchedTerms) > 3 {
+		t.Fatalf("expected at most 3 hints, got %+v", r.MatchedTerms)
 	}
 }

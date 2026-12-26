@@ -28,10 +28,10 @@ Above 24,000 bytes in a user message, discovery considers the first 6,000 charac
 
 ## Check availability
 
-Check `command -v englessias`. If missing and installation is authorized, download the matching archive from [GitHub Releases](https://github.com/rfc1180/englessias/releases/tag/v0.7.1) and verify its SHA-256 against `checksums.txt`. With Go 1.22+ you can also install from source.
+Check `command -v englessias`. If missing and installation is authorized, download the matching archive from [GitHub Releases](https://github.com/rfc1180/englessias/releases/tag/v0.8.0) and verify its SHA-256 against `checksums.txt`. With Go 1.22+ you can also install from source.
 
 ```bash
-go install github.com/rfc1180/englessias/cmd/englessias@v0.7.1
+go install github.com/rfc1180/englessias/cmd/englessias@v0.8.0
 # or from a local clone:
 make install   # installs to ~/.local/bin/englessias
 ```

@@ -344,4 +344,44 @@ func TestDoctorCheckGuardsAllThreeKinds(t *testing.T) {
 	if repClean.GuardCheck == nil || repClean.GuardCheck.EntriesChecked != 2 || repClean.GuardCheck.IssuesCount != 0 || len(repClean.GuardCheck.Issues) != 0 {
 		t.Fatalf("expected clean GuardCheck with 0 issues, got %+v", repClean.GuardCheck)
 	}
+
+	// Explicit all-uppercase acronyms (VPS, DNS) and alphanumeric codes (2FA) are exempt from unguarded_short_alias.
+	acrHome := filepath.Join(dir, "acr_home")
+	if _, err := lexicon.Save([]lexicon.TermEntry{
+		{Term: "CloudVPS", Meaning: "Virtual server", Aliases: []string{"VPS", "VDS"}},
+		{Term: "TwoFactor", Meaning: "Second auth factor", Aliases: []string{"2fa", "2FA"}},
+	}, acrHome); err != nil {
+		t.Fatal(err)
+	}
+	repAcr := audit.RunDoctorWithOptions(audit.DoctorOptions{Base: acrHome, CheckGuards: true})
+	if repAcr.GuardCheck == nil || repAcr.GuardCheck.IssuesCount != 0 {
+		t.Fatalf("expected explicit uppercase acronyms/alphanumeric codes to pass guard check, got %+v", repAcr.GuardCheck)
+	}
+}
+
+func TestImpactPhraseTriggerNotFlaggedAsShortHomonymAndMetricsOnly(t *testing.T) {
+	nowStr := time.Now().UTC().Format("2006-01-02T15:04:05Z")
+	home := filepath.Join(t.TempDir(), "phrase_hygiene")
+	if _, err := lexicon.Save([]lexicon.TermEntry{
+		{Term: "MailDelivery", Meaning: "Email deliverability", Aliases: []string{"mail delivery", "MX"}},
+	}, home); err != nil {
+		t.Fatal(err)
+	}
+	var rows []string
+	for i := 0; i < 15; i++ {
+		rows = append(rows, fmt.Sprintf(`{"ts":"%s","stage":"stage1_hit","ms":1.2,"hints_n":1,"hint_tokens":20,"match_types":["phrase"],"terms":["MailDelivery"],"matches":["mail delivery->MailDelivery(phrase)"]}`, nowStr))
+	}
+	for len(rows) < 100 {
+		rows = append(rows, fmt.Sprintf(`{"ts":"%s","stage":"noop","ms":0.5,"hints_n":0}`, nowStr))
+	}
+	if err := os.WriteFile(filepath.Join(home, "metrics.jsonl"), []byte(strings.Join(rows, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rep := audit.ComputeImpact(audit.ImpactOptions{Days: 7, Base: home, MetricsOnly: true})
+	if rep.BeforeAfter.Status != "skipped" {
+		t.Fatalf("expected MetricsOnly before_after status=skipped, got %q", rep.BeforeAfter.Status)
+	}
+	if len(rep.NoisyTerms) != 0 {
+		t.Fatalf("entry triggered 100%% by multi-word phrase must not be flagged as unguarded_short_or_homonym: %+v", rep.NoisyTerms)
+	}
 }

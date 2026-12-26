@@ -1085,3 +1085,216 @@ func TestRepeatedSplitWordsPreserveExplanations(t *testing.T) {
 		}
 	}
 }
+
+func TestPriorityTiersRefOverTermOverPhrase(t *testing.T) {
+	m := matcher.New([]lexicon.TermEntry{
+		{Term: "PhraseOne", Meaning: "Style 1", Aliases: []string{"keep going"}, Kind: "phrase"},
+		{Term: "PhraseTwo", Meaning: "Style 2", Aliases: []string{"no fluff"}, Kind: "phrase", Ref: "docs/style.md"},
+		{Term: "CoreApp", Meaning: "Service", Aliases: []string{"корапп"}, Kind: "term"},
+		{Term: "RefDoc", Meaning: "Architecture doc", Aliases: []string{"архдок"}, Ref: "docs/arch.md", Kind: "ref"},
+	}, []string{"ru", "en"})
+	hits := m.MatchPrompt("keep going no fluff check кораппа и архдока", 3)
+	if len(hits) != 3 {
+		t.Fatalf("expected 3 hits, got %+v", hits)
+	}
+	if hits[0].Entry.Term != "RefDoc" || hits[1].Entry.Term != "CoreApp" {
+		t.Fatalf("expected RefDoc > CoreApp > phrase, got %q, %q, %q",
+			hits[0].Entry.Term, hits[1].Entry.Term, hits[2].Entry.Term)
+	}
+}
+
+func TestRussianFalsePositiveGuards(t *testing.T) {
+	m := matcher.New([]lexicon.TermEntry{
+		{Term: "HaltCmd", Meaning: "Halt work", Aliases: []string{"приостановись"}, Kind: "phrase"},
+		{Term: "RolloutApp", Meaning: "Ship release", Aliases: []string{"выкатывать"}, Kind: "term"},
+		{Term: "BoatApp", Meaning: "Boat tracker", Aliases: []string{"лодке", "лодка"}, Kind: "term"},
+		{Term: "DesireApp", Meaning: "Wishlist app", Aliases: []string{"желание", "желания"}, Kind: "term"},
+		{Term: "CompareStyle", Meaning: "Compare mode", Aliases: []string{"сравни"}, Kind: "phrase"},
+		{Term: "SampleApp", Meaning: "Show sample", Aliases: []string{"эталон"}, Kind: "term"},
+		{Term: "TurnApp", Meaning: "Turn tracker", Aliases: []string{"оборот"}, Kind: "term"},
+	}, []string{"ru", "en"})
+	for _, neg := range []string{
+		"ну а почему приостановились продолжать работу надо",
+		"вытратывать весь бюджет не хочу",
+		"сделай до полсе обеда",
+		"он желает этого вопроса",
+		"сравниваем два подхода",
+		"эталонно всё работает",
+		"это наоборот лучше",
+	} {
+		if hits := m.MatchPrompt(neg, 5); len(hits) != 0 {
+			t.Errorf("unexpected false positive on %q: got %+v", neg, hits)
+		}
+	}
+}
+
+// Everyday words that only sound like a short alias must stay silent, while the alias itself and its own forms still match.
+func TestEverydayWordsDoNotSoundLikeAliases(t *testing.T) {
+	m := matcher.New([]lexicon.TermEntry{
+		{Term: "Gossti", Meaning: "Terminal", Aliases: []string{"госсти"}},
+		{Term: "Mirro", Meaning: "Whiteboard", Aliases: []string{"мирро"}},
+		{Term: "KleiTool", Meaning: "Enrichment service", Aliases: []string{"kleitool", "клей"}},
+		{Term: "Dev", Meaning: "Test environment", Aliases: []string{"дев"}},
+		{Term: "Promka", Meaning: "Pro model", Aliases: []string{"промка", "промки"}},
+		{Term: "KeyQueries", Meaning: "Search queries", Aliases: []string{"ключвики"}},
+		{Term: "Formo", Meaning: "Service", Aliases: []string{"formo"}},
+	}, []string{"ru", "en"})
+	for _, neg := range []string{
+		"к нам придут гости", "лучший во всем мире", "карта мира", "убери склейки на видео", "наклеить обои",
+		"девять задач", "на дороге пробка", "стоят пробки", "ключевые выводы", "форма заявки", "две формы",
+	} {
+		if got := hitTerms(m, neg); len(got) != 0 {
+			t.Errorf("%q: want no hits, got %v", neg, got)
+		}
+	}
+	for _, tc := range [][2]string{
+		{"Gossti", "открой госсти"}, {"Mirro", "доска в мирро"}, {"KleiTool", "выгрузи из kleitool"}, {"Dev", "залей на дев"},
+		{"Promka", "спроси у промки"}, {"KeyQueries", "собери ключвики"}, {"Formo", "зайди в formo"},
+	} {
+		if got := hitTerms(m, tc[1]); !containsStr(got, tc[0]) {
+			t.Errorf("%q: want %s in %v", tc[1], tc[0], got)
+		}
+	}
+}
+
+// A name that happens to look like a verb form ("лет"+"ет", "чит"+"ан") must still inflect without listing its cases as aliases.
+func TestVerbLikeNamesInflectByThemselves(t *testing.T) {
+	m := matcher.New([]lexicon.TermEntry{
+		{Term: "LetetHost", Meaning: "Hosting", Aliases: []string{"летет"}},
+		{Term: "ChitanSvc", Meaning: "Reader service", Aliases: []string{"читан"}},
+		{Term: "SubAdmin", Meaning: "Helper agent", Aliases: []string{"подадмин"}},
+	}, []string{"ru", "en"})
+	for want, forms := range map[string]string{
+		"LetetHost": "летета летету лететом летете",
+		"ChitanSvc": "читана читану читаном читане читаны читанов читанам читанами читанах",
+		"SubAdmin":  "подадмина подадмину подадмином подадмине подадмины подадминов подадминами",
+	} {
+		for _, f := range strings.Fields(forms) {
+			if got := hitTerms(m, "разберись с "+f); !containsStr(got, want) {
+				t.Errorf("%q: want %s in %v", f, want, got)
+			}
+		}
+	}
+	for _, neg := range []string{"он бегает по утрам", "мы бегали", "они бегут", "три алых розы"} {
+		if got := hitTerms(m, neg); len(got) != 0 {
+			t.Errorf("%q: want no hits, got %v", neg, got)
+		}
+	}
+}
+
+// Every case form in both numbers must be recognised from the dictionary form alone, for each declension type.
+func TestNamesDeclineInFull(t *testing.T) {
+	for alias, forms := range map[string]string{
+		"шопифай":     "шопифая шопифаю шопифаем шопифае шопифаи шопифаев шопифаям шопифаями шопифаях",
+		"деплой":      "деплоя деплою деплоем деплое деплоев деплоями",
+		"коробка":     "коробки коробке коробку коробкой коробок коробкам коробками коробках",
+		"панелька":    "панельки панельку панелькой панелек панельками",
+		"кнопка":      "кнопки кнопку кнопкой кнопок кнопками",
+		"ярлычок":     "ярлычка ярлычку ярлычком ярлычки ярлычков ярлычками",
+		"валтбокс":    "валтбокса валтбоксу валтбоксом валтбоксе валтбоксов",
+		"разбор":      "разбора разбору разбором разборе разборы разборов разборам",
+		"вебный":      "вебного вебному вебная вебную вебные вебных вебными",
+		"кремний":     "кремния кремнию кремнием кремнии",
+		"репозиторий": "репозитория репозиторию репозиторием репозитории репозиториев репозиториями",
+		"агенты":      "агентов агентам агентами агентах",
+		"кабель":      "кабеля кабелю кабелем кабели кабелей кабелями",
+	} {
+		m := matcher.New([]lexicon.TermEntry{{Term: "Target", Meaning: "Name", Aliases: []string{alias}}}, []string{"ru", "en"})
+		for _, f := range strings.Fields(forms) {
+			if got := hitTerms(m, "разберись, что с "+f); !containsStr(got, "Target") {
+				t.Errorf("%q from %q: no match", f, alias)
+			}
+		}
+	}
+	m := matcher.New([]lexicon.TermEntry{
+		{Term: "Display", Meaning: "Name", Aliases: []string{"внешний монитор"}},
+		{Term: "Mirro", Meaning: "Whiteboard", Aliases: []string{"мирро"}},
+	}, []string{"ru", "en"})
+	for _, p := range []string{"включи внешнего монитора", "нет внешних мониторов", "работаю с внешними мониторами"} {
+		if got := hitTerms(m, p); !containsStr(got, "Display") {
+			t.Errorf("%q: no match", p)
+		}
+	}
+	if got := hitTerms(m, "самая большая страна мира"); len(got) != 0 {
+		t.Errorf("everyday word matched an indeclinable name: %v", got)
+	}
+}
+
+// One slip in a case form must be repaired, but a real Russian word one letter away must not.
+func TestTyposInCaseFormsAndRealWords(t *testing.T) {
+	m := matcher.New([]lexicon.TermEntry{
+		{Term: "Shopify", Meaning: "Storefront", Aliases: []string{"шопифай"}},
+		{Term: "DeployTool", Meaning: "Deployer", Aliases: []string{"деплой"}},
+		{Term: "Karban", Meaning: "Board", Aliases: []string{"карбан"}},
+		{Term: "VaultBox", Meaning: "Secret store", Aliases: []string{"валтбокс"}},
+		{Term: "CurrentItems", Meaning: "Active queue", Aliases: []string{"текущие"}},
+		{Term: "Photon", Meaning: "Render engine", Aliases: []string{"фот"}},
+	}, []string{"ru", "en"})
+	for want, forms := range map[string]string{
+		"Shopify":      "шопифаеим шопифем шопифвем шопиаев",
+		"DeployTool":   "деплоемм депломе",
+		"Karban":       "карбаонм карбаннов",
+		"VaultBox":     "валтбоксомм валтбксом",
+		"CurrentItems": "текущих текущими",
+	} {
+		for _, f := range strings.Fields(forms) {
+			if got := hitTerms(m, "посмотри в "+f); !containsStr(got, want) {
+				t.Errorf("%q: want %s in %v", f, want, got)
+			}
+		}
+	}
+	for _, neg := range []string{"стадо кабанов", "она сама собой", "в этом стиле", "время идет"} {
+		if got := hitTerms(m, neg); len(got) != 0 {
+			t.Errorf("%q: want no hits, got %v", neg, got)
+		}
+	}
+}
+
+// Regression guards from live production false positives:
+// 1) English word + trailing sentence punctuation ("test.", "keys.") must not layout-convert to Cyrillic.
+// 2) Short ASCII business/dev abbreviations ("org", "ltd") must not layout-convert to short Cyrillic aliases.
+// 3) Russian imperative verbs ("делай") must not decline as nouns into "делаю"/"делае".
+// 4) Common English/Russian words ("checkout", "настройку", "издеваешься") must not trigger glue/substring hits.
+// 5) Function-word bigrams ("не они", "процента на") must not glue into unrelated terms.
+func TestProductionFalsePositiveRegressions(t *testing.T) {
+	m := matcher.New([]lexicon.TermEntry{
+		{Term: "PunctLayoutTarget", Meaning: "Synthetic", Aliases: []string{"еуые"}},
+		{Term: "AbbrLayoutTarget", Meaning: "Synthetic", Aliases: []string{"щкп"}},
+		{Term: "ImperativeTarget", Meaning: "Synthetic", Aliases: []string{"делай"}},
+		{Term: "CheckSubTarget", Meaning: "Synthetic", Aliases: []string{"workfl"}},
+		{Term: "RuGlueTarget", Meaning: "Synthetic", Aliases: []string{"стройк"}},
+		{Term: "NegBigramTarget", Meaning: "Synthetic", Aliases: []string{"неони"}},
+		{Term: "TrailPrepTarget", Meaning: "Synthetic", Aliases: []string{"парсект"}},
+	}, []string{"ru", "en"})
+	for _, neg := range []string{
+		"check the test. please",
+		"проверь test. на сервере",
+		"company org in london",
+		"я сейчас делаю задачу",
+		"все делае нормально",
+		"update workflow config",
+		"проверь настройку и настройкой займись",
+		"ты че издеваешься надо мной",
+		"не они сделали это",
+	} {
+		if got := hitTerms(m, neg); len(got) != 0 {
+			t.Errorf("false positive on %q: want 0 hits, got %v", neg, got)
+		}
+	}
+	// Trailing short preposition ("парсекта на") must never glue via dictation_split ("парсектана" -> "парсект").
+	for _, h := range m.MatchPrompt("парсекта на графике мало", 5) {
+		if h.MatchType == "dictation_split" {
+			t.Errorf("trailing preposition glued via dictation_split: %+v", h)
+		}
+	}
+	// Genuine mentions must still match cleanly.
+	for _, tc := range [][2]string{
+		{"CheckSubTarget", "проверь workfl"},
+		{"NegBigramTarget", "включи неони"},
+		{"TrailPrepTarget", "настрой парсект"},
+	} {
+		if got := hitTerms(m, tc[1]); !containsStr(got, tc[0]) {
+			t.Errorf("%q: want %s in %v", tc[1], tc[0], got)
+		}
+	}
+}

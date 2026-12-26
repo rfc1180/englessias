@@ -22,14 +22,14 @@ import (
 	"github.com/rfc1180/englessias/internal/matcher"
 )
 
-var version = "0.7.2"
+var version = "0.8.0"
 
 var errSilentFail = errors.New("silent fail")
 
 func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
 
 var commands = map[string]func([]string, io.Writer) error{
-	"init": cmdInit, "resolve": cmdResolve, "remember": cmdRemember, "forget": cmdForget,
+	"init": cmdInit, "config": cmdConfig, "resolve": cmdResolve, "remember": cmdRemember, "forget": cmdForget,
 	"list": cmdList, "lexicon": cmdList, "status": cmdStatus, "map": cmdMap,
 	"study": cmdStudy, "doctor": cmdDoctor, "audit": cmdAudit, "scan": cmdScan, "impact": cmdImpact, "export": cmdExport,
 }
@@ -160,6 +160,7 @@ Usage:
 
 Commands:
   init       Initialize ~/.englessias config, --with-demo lexicon, and --source globs
+  config     Inspect or update local settings and skip_prefixes (show, set, skip-prefix)
   resolve    Test how englessias resolves a prompt (--explain, --json, --no-metrics)
   hook       Run as a fail-open stdin/stdout pre-prompt JSON hook (--format standard|wrapped|antigravity|auto)
   remember   Add or update a term in the local lexicon (--kind term|phrase|ref)
@@ -870,11 +871,12 @@ func cmdImpact(args []string, stdout io.Writer) error {
 	var sources multiFlag
 	var days, limit int
 	var htmlPath string
-	var markdown, verbose, asJSON bool
+	var metricsOnly, markdown, verbose, asJSON bool
 	if _, err := parseFlags("impact", normalizeOptionalHTMLFlag(args, "englessias-impact.html"), stdout, 0, "", func(fs *flag.FlagSet) {
 		fs.IntVar(&days, "days", 7, "Lookback window in days for observed metrics.")
 		fs.IntVar(&limit, "limit", 0, "Max recent post-baseline transcripts to scan (0 = auto).")
 		fs.Var(&sources, "source", "Transcript glob pattern (.jsonl/.jsonl.gz/.jsonl.zst/.json/.md; repeatable) for post-baseline comparison.")
+		fs.BoolVar(&metricsOnly, "metrics-only", false, "Show observed hook telemetry and hygiene only without scanning transcripts.")
 		fs.BoolVar(&markdown, "markdown", false, "Output GitHub-flavored Markdown report.")
 		fs.StringVar(&htmlPath, "html", "", "Write standalone offline HTML report to PATH (defaults to englessias-impact.html).")
 		fs.BoolVar(&verbose, "verbose", false, "Include match-type breakdown and new candidate words.")
@@ -882,7 +884,7 @@ func cmdImpact(args []string, stdout io.Writer) error {
 	}); err != nil {
 		return err
 	}
-	rep := audit.ComputeImpact(audit.ImpactOptions{Days: days, Limit: limit, Sources: toSourceSpecs(sources)})
+	rep := audit.ComputeImpact(audit.ImpactOptions{Days: days, Limit: limit, MetricsOnly: metricsOnly, Sources: toSourceSpecs(sources)})
 	switch {
 	case htmlPath != "":
 		outPath := config.ExpandHome(strings.TrimSpace(htmlPath))
@@ -1251,6 +1253,12 @@ func formatImpactHuman(rep audit.ImpactReport, verbose bool) string {
 			})
 		}
 		lines = append(lines, audit.RenderTable([]string{"Metric", "Before", "After", "Change"}, baRows, []string{"l", "r", "r", "r"}, []int{24, 9, 9, 9}, true)...)
+		if len(ba.BaselineSources) > 0 || len(ba.PostSources) > 0 {
+			lines = append(lines, fmt.Sprintf("Sources: before=[%s] · after=[%s]", audit.FormatAgentCounts(ba.BaselineSources), audit.FormatAgentCounts(ba.PostSources)))
+		}
+		if ba.ComparabilityWarning != "" {
+			lines = append(lines, "Warning: "+ba.ComparabilityWarning)
+		}
 	} else {
 		lines = append(lines, "", "Before / After", "Status: "+cmp.Or(ba.Message, ba.Status))
 	}

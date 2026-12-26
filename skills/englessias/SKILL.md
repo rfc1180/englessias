@@ -41,7 +41,7 @@ The engine-specific study below is optional. Do not require users to restate ava
 
 ## Start with what the person has
 
-- **A single unfamiliar word or a demo.** Use the [temporary example](https://github.com/rfc1180/englessias/blob/v0.7.1/skills/englessias-project-glossary/SKILL.md). No history access or installation is implied.
+- **A single unfamiliar word or a demo.** Use the [temporary example](https://github.com/rfc1180/englessias/blob/v0.8.0/skills/englessias-project-glossary/SKILL.md). No history access or installation is implied.
 - **A few examples, a new user or no CLI.** Ask for two similar requests with different right actions and an allowed source that distinguishes them. Follow the [field study](references/field-study.md). Work with what was supplied. The manual route works in a plain chat. Label predicted effects and missing observations.
 - **A project or history study.** Use the field study and the four passes below. Let costly uncertainty, source diversity and the requested depth guide extra investigation. A single costly failure may justify a deep check. If the user asks for a preview, label the slice. Never infer coverage from its size.
 - **Deployment.** First show the proposal and its limits. Use [local setup](references/setup.md) only for explicitly authorized installation, integrations or source discovery.
@@ -67,7 +67,7 @@ Use a brief private record per incident.
 
 ## Wave 1 — Establish what was actually read
 
-Work in a fresh shell with englessias 0.7.1 or a compatible build. Confirm `audit --help` lists `--all-candidates`, `--inventory` and `--compare-lexicon`. For installation or possible transcript formats see [setup](references/setup.md). For a text-only agent use the manual route above. The phases below assume explicitly selected, separate folders for discovery and validation.
+Work in a fresh shell with englessias 0.8.0 or a compatible build. Confirm `audit --help` lists `--all-candidates`, `--inventory` and `--compare-lexicon`. For installation or possible transcript formats see [setup](references/setup.md). For a text-only agent use the manual route above. The phases below assume explicitly selected, separate folders for discovery and validation.
 
 ```sh
 umask 077
@@ -120,7 +120,7 @@ For a deep study address each applicable source of missed cases and record what 
 | Command phrases and persistent preferences | Is this an instruction for this turn, a durable convention, quoted text or a boundary on access? |
 | Wrong destinations and lookalikes | Which competing hint gets displaced? Does the guard depend on a word supplied only later? |
 
-For an approved review of short utterances, use `englessias audit --full --all-turns --uncovered --control-cues --all-candidates --sample-utterances 400 --json` in the private profile. This is a sample. Keep contextual guards meaningful. A guard based on the alias itself cannot distinguish senses. Check old warnings separately from new ones. See the [matching guide](https://github.com/rfc1180/englessias/blob/v0.7.1/LINGUISTICS.md) for interpretation.
+For an approved review of short utterances, use `englessias audit --full --all-turns --uncovered --control-cues --all-candidates --sample-utterances 400 --json` in the private profile. This is a sample. Keep contextual guards meaningful. A guard based on the alias itself cannot distinguish senses. Check old warnings separately from new ones. See the [matching guide](https://github.com/rfc1180/englessias/blob/v0.8.0/LINGUISTICS.md) for interpretation.
 
 ## Wave 4 — Replay the proposed glossary
 

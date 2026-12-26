@@ -923,8 +923,8 @@ func TestShortStemThreeLetterCrossScriptDeterminismSnippetsAndSessionID(t *testi
 
 	// 1. Common RU words + technical host IDs must be filtered out; non-common шахты vs шахти stay separate.
 	noisePrompts := []string{
-		"проверь исследование компании почты почти превью архивы мышление леверидж server-12345678 host-998877 и шахты",
-		"еще одно исследование компании почте архивное мышления левериджи server-12345678 host-998877 и шахти",
+		"проверь исследование компании почты почти превью архивы мышление подход server-12345678 host-998877 и шахты",
+		"еще одно исследование компании почте архивное мышления подходы server-12345678 host-998877 и шахти",
 	}
 	for i, pr := range noisePrompts {
 		p := filepath.Join(dir, "rollout-2026-12-14T10-00-0"+string(rune('0'+i))+"-noise1112223"+string(rune('a'+i))+".jsonl")
@@ -1029,7 +1029,7 @@ func TestShortStemThreeLetterCrossScriptDeterminismSnippetsAndSessionID(t *testi
 	// Check filtered common words & technical host IDs never appear.
 	banned := map[string]bool{
 		"исследование": true, "компании": true, "почты": true, "почти": true,
-		"превью": true, "архивы": true, "мышление": true, "леверидж": true,
+		"превью": true, "архивы": true, "мышление": true, "подход": true,
 		"server-12345678": true, "host-998877": true,
 	}
 	foundRuna, foundGPT, foundVPN, foundFoxbot, foundKvantor := false, false, false, false, false

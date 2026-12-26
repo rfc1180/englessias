@@ -4,6 +4,7 @@ package matcher
 
 import (
 	"cmp"
+	"math/bits"
 	"regexp"
 	"slices"
 	"strings"
@@ -43,15 +44,15 @@ type MatchTrace struct {
 	Reason      string  `json:"reason,omitempty"` // not_when:<kw> | missing_when
 }
 
-type formEntry struct {
+type formRef struct {
 	origForm string
-	entry    lexicon.TermEntry
+	entryIdx int32
 }
 
-type phoneticEntry struct {
+type phoneticRef struct {
 	origForm       string
 	hasLat, hasCyr bool
-	entry          lexicon.TermEntry
+	entryIdx       int32
 }
 
 type singleFormInfo struct {
@@ -59,8 +60,157 @@ type singleFormInfo struct {
 	runeLen                  int
 	firstR                   rune
 	hasLat, hasCyr, isCommon bool
-	charSet                  map[rune]bool
-	entry                    lexicon.TermEntry
+	charMask                 uint64
+	entryIdx                 int32
+}
+
+type entryTable struct {
+	keys    []string
+	offsets []uint32
+	vals    []int32
+}
+
+func (t entryTable) get(key string) []int32 {
+	if len(t.keys) == 0 {
+		return nil
+	}
+	if i, ok := slices.BinarySearch(t.keys, key); ok {
+		return t.vals[t.offsets[i]:t.offsets[i+1]]
+	}
+	return nil
+}
+
+func (t entryTable) has(key string) bool { return len(t.get(key)) > 0 }
+
+func (t entryTable) forEachPrefix(prefix string, fn func(key string, vals []int32)) {
+	if len(t.keys) == 0 || prefix == "" {
+		return
+	}
+	start, _ := slices.BinarySearch(t.keys, prefix)
+	for i := start; i < len(t.keys) && strings.HasPrefix(t.keys[i], prefix); i++ {
+		fn(t.keys[i], t.vals[t.offsets[i]:t.offsets[i+1]])
+	}
+}
+
+type formTable struct {
+	keys    []string
+	offsets []uint32
+	vals    []formRef
+}
+
+func (t formTable) get(key string) []formRef {
+	if len(t.keys) == 0 {
+		return nil
+	}
+	if i, ok := slices.BinarySearch(t.keys, key); ok {
+		return t.vals[t.offsets[i]:t.offsets[i+1]]
+	}
+	return nil
+}
+
+func (t formTable) has(key string) bool { return len(t.get(key)) > 0 }
+
+type phoneticTable struct {
+	keys    []string
+	offsets []uint32
+	vals    []phoneticRef
+}
+
+func (t phoneticTable) get(key string) []phoneticRef {
+	if len(t.keys) == 0 {
+		return nil
+	}
+	if i, ok := slices.BinarySearch(t.keys, key); ok {
+		return t.vals[t.offsets[i]:t.offsets[i+1]]
+	}
+	return nil
+}
+
+type sortedSet struct {
+	keys []string
+}
+
+func (s sortedSet) has(key string) bool {
+	if len(s.keys) == 0 {
+		return false
+	}
+	_, ok := slices.BinarySearch(s.keys, key)
+	return ok
+}
+
+func buildEntryTable(src map[string][]int32) entryTable {
+	if len(src) == 0 {
+		return entryTable{}
+	}
+	keys := make([]string, 0, len(src))
+	total := 0
+	for k, v := range src {
+		keys = append(keys, k)
+		total += len(v)
+	}
+	slices.Sort(keys)
+	offsets := make([]uint32, len(keys)+1)
+	vals := make([]int32, 0, total)
+	for i, k := range keys {
+		offsets[i] = uint32(len(vals))
+		vals = append(vals, src[k]...)
+	}
+	offsets[len(keys)] = uint32(len(vals))
+	return entryTable{keys: keys, offsets: offsets, vals: vals}
+}
+
+func buildFormTable(src map[string][]formRef) formTable {
+	if len(src) == 0 {
+		return formTable{}
+	}
+	keys := make([]string, 0, len(src))
+	total := 0
+	for k, v := range src {
+		keys = append(keys, k)
+		total += len(v)
+	}
+	slices.Sort(keys)
+	offsets := make([]uint32, len(keys)+1)
+	vals := make([]formRef, 0, total)
+	for i, k := range keys {
+		offsets[i] = uint32(len(vals))
+		vals = append(vals, src[k]...)
+	}
+	offsets[len(keys)] = uint32(len(vals))
+	return formTable{keys: keys, offsets: offsets, vals: vals}
+}
+
+func buildPhoneticTable(src map[string][]phoneticRef) phoneticTable {
+	if len(src) == 0 {
+		return phoneticTable{}
+	}
+	keys := make([]string, 0, len(src))
+	total := 0
+	for k, v := range src {
+		keys = append(keys, k)
+		total += len(v)
+	}
+	slices.Sort(keys)
+	offsets := make([]uint32, len(keys)+1)
+	vals := make([]phoneticRef, 0, total)
+	for i, k := range keys {
+		offsets[i] = uint32(len(vals))
+		vals = append(vals, src[k]...)
+	}
+	offsets[len(keys)] = uint32(len(vals))
+	return phoneticTable{keys: keys, offsets: offsets, vals: vals}
+}
+
+func buildSortedSet(src map[string]bool) sortedSet {
+	if len(src) == 0 {
+		return sortedSet{}
+	}
+	keys := make([]string, 0, len(src))
+	for k := range src {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return sortedSet{keys: keys}
 }
 
 type skelKey struct {
@@ -73,18 +223,19 @@ type Matcher struct {
 	hasEntries        bool
 	languages         []string
 	entries           []lexicon.TermEntry
-	exactSingle       map[string][]lexicon.TermEntry
-	stemIndex         map[string][]formEntry
-	shortRuStemIndex  map[string][]formEntry
-	exactPhrase       map[string][]lexicon.TermEntry
-	stemmedPhrase     map[string][]formEntry
-	joinedPhrase      map[string][]formEntry
-	phonetic          map[string][]phoneticEntry
+	exactSingle       entryTable
+	stemIndex         formTable
+	shortRuStemIndex  formTable
+	ruNameForms       formTable
+	exactPhrase       entryTable
+	stemmedPhrase     formTable
+	joinedPhrase      formTable
+	phonetic          phoneticTable
 	allSingleForms    []singleFormInfo
-	ambiguousForms    map[string]bool
-	entryHasAmbiguous map[string]bool
+	ambiguousForms    sortedSet
+	entryHasAmbiguous sortedSet
 	maxFormLen        int
-	phraseFirstWords  map[string]bool
+	phraseFirstWords  sortedSet
 }
 
 var (
@@ -102,19 +253,22 @@ var (
 )
 
 func splitWords(s string) []string { return linguistics.Tokenize(sepToSpace.Replace(s)) }
-func anyInSet(words []string, s map[string]bool) bool {
-	return slices.ContainsFunc(words, func(w string) bool { return s[w] })
+func anyInSet(words []string, s sortedSet) bool {
+	return slices.ContainsFunc(words, func(w string) bool { return s.has(w) })
 }
 
-func runeProfile(s string) (map[rune]bool, rune, int) {
-	cset, firstR, n := make(map[rune]bool, len(s)), rune(0), 0
+func runeProfile(s string) (uint64, rune, int) {
+	var mask uint64
+	var firstR rune
+	n := 0
 	for _, r := range s {
 		if n == 0 {
 			firstR = r
 		}
-		cset[r], n = true, n+1
+		mask |= 1 << (uint(r) & 63)
+		n++
 	}
-	return cset, firstR, n
+	return mask, firstR, n
 }
 
 func addWithStems(dst map[string]bool, w string, langs []string, skip map[string]bool) {
@@ -137,14 +291,22 @@ func New(entries []lexicon.TermEntry, languages []string) *Matcher {
 	n := len(entries)
 	hasRu := slices.Contains(languages, "ru")
 	m := &Matcher{
-		hasEntries: n > 0, languages: languages, entries: entries,
-		exactSingle: make(map[string][]lexicon.TermEntry, n*3), stemIndex: make(map[string][]formEntry),
-		shortRuStemIndex: make(map[string][]formEntry),
-		exactPhrase:      make(map[string][]lexicon.TermEntry), stemmedPhrase: make(map[string][]formEntry),
-		joinedPhrase: make(map[string][]formEntry), phonetic: make(map[string][]phoneticEntry, n*3),
-		ambiguousForms: make(map[string]bool), entryHasAmbiguous: make(map[string]bool, n),
-		phraseFirstWords: make(map[string]bool),
+		hasEntries: n > 0,
+		languages:  languages,
+		entries:    entries,
 	}
+	exactSingle := make(map[string][]int32, n*3)
+	stemIndex := make(map[string][]formRef)
+	shortRuStemIndex := make(map[string][]formRef)
+	ruNameForms := make(map[string][]formRef)
+	exactPhrase := make(map[string][]int32)
+	stemmedPhrase := make(map[string][]formRef)
+	joinedPhrase := make(map[string][]formRef)
+	phonetic := make(map[string][]phoneticRef, n*3)
+	ambiguousForms := make(map[string]bool)
+	entryHasAmbiguous := make(map[string]bool, n)
+	phraseFirstWords := make(map[string]bool)
+
 	formEntriesMap := make(map[string]map[string]bool, n*3)
 	addForm := func(form, ekey string) {
 		if formEntriesMap[form] == nil {
@@ -155,11 +317,12 @@ func New(entries []lexicon.TermEntry, languages []string) *Matcher {
 	}
 	addFirst := func(ph string) {
 		if first, _, ok := strings.Cut(ph, " "); ok && first != "" {
-			m.phraseFirstWords[first] = true
+			phraseFirstWords[first] = true
 		}
 	}
 
-	for _, e := range entries {
+	for idx, e := range entries {
+		eidx := int32(idx)
 		ekey, seen := strings.ToLower(e.Term), make(map[string]bool, 1+len(e.Aliases))
 		for _, rawForm := range append([]string{e.Term}, e.Aliases...) {
 			norm := strings.TrimSpace(linguistics.NormalizeText(rawForm))
@@ -175,14 +338,21 @@ func New(entries []lexicon.TermEntry, languages []string) *Matcher {
 				pk := strings.Join(words, " ")
 				addForm(pk, ekey)
 				addFirst(pk)
-				m.exactPhrase[pk] = append(m.exactPhrase[pk], e)
+				exactPhrase[pk] = append(exactPhrase[pk], eidx)
 				if joined := strings.Join(words, ""); utf8.RuneCountInString(joined) >= 4 {
-					m.joinedPhrase[joined] = append(m.joinedPhrase[joined], formEntry{pk, e})
+					joinedPhrase[joined] = append(joinedPhrase[joined], formRef{pk, eidx})
 					addForm(joined, ekey)
 				}
 				if len(words) <= 3 {
+					if last := words[len(words)-1]; hasRu && linguistics.NeedsRuNameForms(last) {
+						for _, head := range phraseHeads(words, languages) {
+							for _, f := range linguistics.RuNameForms(last) {
+								ruNameForms[head+" "+f] = append(ruNameForms[head+" "+f], formRef{pk, eidx})
+							}
+						}
+					}
 					for _, sig := range phraseStemSignatures(words, languages) {
-						m.stemmedPhrase[sig] = append(m.stemmedPhrase[sig], formEntry{pk, e})
+						stemmedPhrase[sig] = append(stemmedPhrase[sig], formRef{pk, eidx})
 						addFirst(sig)
 					}
 				}
@@ -190,41 +360,63 @@ func New(entries []lexicon.TermEntry, languages []string) *Matcher {
 			}
 			w := words[0]
 			addForm(w, ekey)
-			m.exactSingle[w] = append(m.exactSingle[w], e)
+			exactSingle[w] = append(exactSingle[w], eidx)
+			if hasRu {
+				// A longer everyday noun chosen as a name declines in full ("разбор", unlike "рука"); otherwise a form that merely
+				// coincides with an everyday word or common Russian verb ("кино" -> "кина", "делай" -> "делаю") stays silent.
+				all := linguistics.NeedsRuNameForms(w)
+				own := utf8.RuneCountInString(w) >= 5 && linguistics.IsLiteralCommonWord(w) && !linguistics.IsRuImperativeVerb(w)
+				for _, f := range linguistics.RuNameForms(w) {
+					if (all || linguistics.IsCommonVerbOrWord(f, languages)) && (own || !linguistics.IsLiteralCommonWord(f)) {
+						ruNameForms[f] = append(ruNameForms[f], formRef{w, eidx})
+					}
+				}
+			}
 			wLat, wCyr, skel := linguistics.HasLatin(w), linguistics.HasCyrillic(w), linguistics.PhoneticSkeleton(w)
 			wCommon := linguistics.IsCommonVerbOrWord(w, languages)
 			cset, firstR, rCount := runeProfile(w)
-			m.allSingleForms = append(m.allSingleForms, singleFormInfo{w, skel, rCount, firstR, wLat, wCyr, wCommon, cset, e})
+			m.allSingleForms = append(m.allSingleForms, singleFormInfo{w, skel, rCount, firstR, wLat, wCyr, wCommon, cset, eidx})
 			if hasRu && !wCommon {
 				if stem3, ok := linguistics.RuShortVowelStem(w); ok {
-					dup := slices.ContainsFunc(m.shortRuStemIndex[stem3], func(fe formEntry) bool {
-						return strings.ToLower(fe.entry.Term) == ekey
+					dup := slices.ContainsFunc(shortRuStemIndex[stem3], func(fe formRef) bool {
+						return strings.ToLower(entries[fe.entryIdx].Term) == ekey
 					})
 					if !dup {
-						m.shortRuStemIndex[stem3] = append(m.shortRuStemIndex[stem3], formEntry{w, e})
+						shortRuStemIndex[stem3] = append(shortRuStemIndex[stem3], formRef{w, eidx})
 					}
 				}
 			}
 			for _, st := range linguistics.StemVariants(w, languages) {
-				if utf8.RuneCountInString(st) >= 4 && st != w && !linguistics.IsCommonWord(st, languages) {
-					m.stemIndex[st] = append(m.stemIndex[st], formEntry{w, e})
+				if utf8.RuneCountInString(st) >= 4 && st != w && !linguistics.IsCommonVerbOrWord(st, languages) {
+					stemIndex[st] = append(stemIndex[st], formRef{w, eidx})
 				}
 			}
 			if len(skel) >= 3 {
-				m.phonetic[skel] = append(m.phonetic[skel], phoneticEntry{w, wLat, wCyr, e})
+				phonetic[skel] = append(phonetic[skel], phoneticRef{w, wLat, wCyr, eidx})
 			}
 		}
 	}
 	for form, owners := range formEntriesMap {
 		if len(owners) > 1 {
-			m.ambiguousForms[form] = true
+			ambiguousForms[form] = true
 		}
 		if utf8.RuneCountInString(form) <= 4 || len(owners) > 1 {
 			for ekey := range owners {
-				m.entryHasAmbiguous[ekey] = true
+				entryHasAmbiguous[ekey] = true
 			}
 		}
 	}
+	m.exactSingle = buildEntryTable(exactSingle)
+	m.stemIndex = buildFormTable(stemIndex)
+	m.shortRuStemIndex = buildFormTable(shortRuStemIndex)
+	m.ruNameForms = buildFormTable(ruNameForms)
+	m.exactPhrase = buildEntryTable(exactPhrase)
+	m.stemmedPhrase = buildFormTable(stemmedPhrase)
+	m.joinedPhrase = buildFormTable(joinedPhrase)
+	m.phonetic = buildPhoneticTable(phonetic)
+	m.ambiguousForms = buildSortedSet(ambiguousForms)
+	m.entryHasAmbiguous = buildSortedSet(entryHasAmbiguous)
+	m.phraseFirstWords = buildSortedSet(phraseFirstWords)
 	return m
 }
 
@@ -239,6 +431,14 @@ func wordWithStems(w string, langs []string) []string {
 		}
 	}
 	return out
+}
+
+// phraseHeads returns the words before the last one as written and, for two-word names, with the first word stemmed.
+func phraseHeads(words, langs []string) []string {
+	if len(words) == 2 {
+		return wordWithStems(words[0], langs)
+	}
+	return []string{strings.Join(words[:len(words)-1], " ")}
 }
 
 func phraseStemSignatures(words, langs []string) []string {
@@ -398,7 +598,7 @@ func (c *matchCtx) passesContextReason(entry lexicon.TermEntry, matchedForm, mat
 		return true, ""
 	}
 	req := true
-	if c.m.entryHasAmbiguous[strings.ToLower(entry.Term)] {
+	if c.m.entryHasAmbiguous.has(strings.ToLower(entry.Term)) {
 		mf, mt := strings.TrimSpace(linguistics.NormalizeText(matchedForm)), strings.TrimSpace(linguistics.NormalizeText(matchedToken))
 		req = c.m.formIsAmbiguous(mf) || (matchType != "layout" && mt != "" && c.m.formIsAmbiguous(mt))
 	}
@@ -445,33 +645,33 @@ func (c *matchCtx) consider(hit MatchHit, matchedForm string) bool {
 	return true
 }
 
-func (c *matchCtx) tryEntries(entries []lexicon.TermEntry, tok, mtype string, conf float64, form string) (ok bool) {
-	for _, e := range entries {
-		ok = c.consider(MatchHit{e, tok, mtype, conf, false}, form) || ok
+func (c *matchCtx) tryEntries(idxs []int32, tok, mtype string, conf float64, form string) (ok bool) {
+	for _, idx := range idxs {
+		ok = c.consider(MatchHit{c.m.entries[idx], tok, mtype, conf, false}, form) || ok
 	}
 	return ok
 }
 
-func (c *matchCtx) tryForms(fes []formEntry, tok, mtype string, conf float64) (ok bool) {
+func (c *matchCtx) tryForms(fes []formRef, tok, mtype string, conf float64) (ok bool) {
 	for _, fe := range fes {
-		ok = c.consider(MatchHit{fe.entry, tok, mtype, conf, false}, fe.origForm) || ok
+		ok = c.consider(MatchHit{c.m.entries[fe.entryIdx], tok, mtype, conf, false}, fe.origForm) || ok
 	}
 	return ok
 }
 
 func (c *matchCtx) tryKey(key, tok, mtype string, conf, joinedConf float64) bool {
-	ok := c.tryEntries(c.m.exactSingle[key], tok, mtype, conf, key)
-	return c.tryForms(c.m.joinedPhrase[key], tok, mtype, joinedConf) || ok
+	ok := c.tryEntries(c.m.exactSingle.get(key), tok, mtype, conf, key)
+	return c.tryForms(c.m.joinedPhrase.get(key), tok, mtype, joinedConf) || ok
 }
 
 func (c *matchCtx) tryStems(word, tok, mtype string, exactConf, stemConf float64, minStem int, skipCommon, tryPhonetic, lat, cyr bool) (ok bool) {
 	for _, st := range linguistics.StemVariants(word, c.m.languages) {
-		if skipCommon && linguistics.IsCommonWord(st, c.m.languages) {
+		if skipCommon && linguistics.IsCommonVerbOrWord(st, c.m.languages) {
 			continue
 		}
-		ok = c.tryEntries(c.m.exactSingle[st], tok, mtype, exactConf, st) || ok
+		ok = c.tryEntries(c.m.exactSingle.get(st), tok, mtype, exactConf, st) || ok
 		if utf8.RuneCountInString(st) >= minStem {
-			ok = c.tryForms(c.m.stemIndex[st], tok, mtype, stemConf) || ok
+			ok = c.tryForms(c.m.stemIndex.get(st), tok, mtype, stemConf) || ok
 		}
 		if tryPhonetic && !ok {
 			if sk := linguistics.PhoneticSkeleton(st); len(sk) >= 3 {
@@ -483,9 +683,9 @@ func (c *matchCtx) tryStems(word, tok, mtype string, exactConf, stemConf float64
 }
 
 func (c *matchCtx) tryCrossPhonetic(skel string, lat, cyr bool, tok, mtype string, conf float64, soft bool) (ok bool) {
-	for _, pe := range c.m.phonetic[skel] {
+	for _, pe := range c.m.phonetic.get(skel) {
 		if linguistics.IsCrossScript(lat, cyr, pe.hasLat, pe.hasCyr) {
-			ok = c.consider(MatchHit{pe.entry, tok, mtype, conf, soft}, pe.origForm) || ok
+			ok = c.consider(MatchHit{c.m.entries[pe.entryIdx], tok, mtype, conf, soft}, pe.origForm) || ok
 		}
 	}
 	return ok
@@ -502,6 +702,12 @@ func (c *matchCtx) tryLayout(cand string, skipDigitsStem bool) (ok bool) {
 }
 
 func (c *matchCtx) tryDictationGlue(tok string, tokRL int, tokLat, tokCyr bool) (ok bool) {
+	if linguistics.IsCommonVerbOrWord(tok, c.m.languages) {
+		return false
+	}
+	if tokCyr && !tokLat && linguistics.IsRussianWord(tok) {
+		return false
+	}
 	var cands []string
 	for _, pref := range linguistics.RuGluePrefixes {
 		if rest, cut := strings.CutPrefix(tok, pref); cut && tokRL-utf8.RuneCountInString(pref) >= 3 {
@@ -518,10 +724,14 @@ func (c *matchCtx) tryDictationGlue(tok string, tokRL int, tokLat, tokCyr bool) 
 		cands = append(cands, tok[1:])
 	}
 	for _, cand := range cands {
-		if utf8.RuneCountInString(cand) < 3 || linguistics.IsCommonWord(cand, c.m.languages) {
+		if utf8.RuneCountInString(cand) < 3 || linguistics.IsCommonVerbOrWord(cand, c.m.languages) {
 			continue
 		}
-		for _, e := range c.m.exactSingle[cand] {
+		for _, idx := range c.m.exactSingle.get(cand) {
+			e := c.m.entries[idx]
+			if lexicon.EffectiveKind(e.Kind) == "phrase" {
+				continue
+			}
 			ok = c.consider(MatchHit{e, tok, "dictation_glue", 0.82, true}, cand) || ok
 		}
 		if skel := linguistics.PhoneticSkeleton(cand); len(skel) >= 4 {
@@ -531,20 +741,44 @@ func (c *matchCtx) tryDictationGlue(tok string, tokRL int, tokLat, tokCyr bool) 
 	return ok
 }
 
-func withinExtraChars(a, b map[rune]bool, maxD int) bool {
-	extra := 0
-	for r := range a {
-		if !b[r] {
-			if extra++; extra > maxD {
-				return false
-			}
+func withinExtraChars(a, b uint64, maxD int) bool {
+	return bits.OnesCount64(a&^b) <= maxD
+}
+
+func closeCyrillicFirst(a, b rune) bool {
+	if a == b {
+		return true
+	}
+	switch a {
+	case 'е', 'э', 'и':
+		return b == 'е' || b == 'э' || b == 'и'
+	case 'о', 'а':
+		return b == 'о' || b == 'а'
+	case 'г', 'х':
+		return b == 'г' || b == 'х'
+	case 'ф', 'в':
+		return b == 'ф' || b == 'в'
+	}
+	return false
+}
+
+func consonantSkeleton(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if !strings.ContainsRune("аеёиоуыэюяьъaeiouy", r) {
+			b.WriteRune(r)
 		}
 	}
-	return true
+	return b.String()
 }
 
 func (c *matchCtx) tryTypo(tok string, tokRL int, tokSkel string, tokLat, tokCyr bool) bool {
-	if tokRL < 5 || linguistics.IsCommonVerbOrWord(tok, c.m.languages) {
+	// A real Russian word is not a misspelt name: "кабанов" is not "канбанов".
+	if tokCyr && !tokLat && (linguistics.IsRussianWord(tok) || linguistics.IsNearCommonWord(tok)) {
+		return false
+	}
+	if tokRL < 5 || linguistics.IsCommonVerbOrWord(tok, c.m.languages) || linguistics.IsTranspositionOfCommonWord(tok, c.m.languages) {
 		return false
 	}
 	for _, st := range linguistics.StemVariants(tok, c.m.languages) {
@@ -553,10 +787,10 @@ func (c *matchCtx) tryTypo(tok string, tokRL int, tokSkel string, tokLat, tokCyr
 		}
 	}
 	maxD := 1
-	if tokRL >= 8 {
+	if tokRL >= 9 {
 		maxD = 2
 	}
-	tokChars, tokFirst, _ := runeProfile(tok)
+	tokMask, tokFirst, _ := runeProfile(tok)
 	type typoCand struct {
 		entry lexicon.TermEntry
 		form  string
@@ -565,17 +799,26 @@ func (c *matchCtx) tryTypo(tok string, tokRL int, tokSkel string, tokLat, tokCyr
 	var byTerm map[string]typoCand
 	bestConf := 0.0
 	for _, sf := range c.m.allSingleForms {
-		if sf.runeLen < 5 {
+		entry := c.m.entries[sf.entryIdx]
+		if sf.runeLen < 5 || sf.isCommon || lexicon.EffectiveKind(entry.Kind) == "phrase" {
 			continue
 		}
 		conf := 0.0
 		cross := linguistics.IsCrossScript(tokLat, tokCyr, sf.hasLat, sf.hasCyr)
-		if !cross && tokRL-sf.runeLen <= maxD && sf.runeLen-tokRL <= maxD &&
-			!(tokRL <= 5 && tokFirst != sf.firstR) && withinExtraChars(tokChars, sf.charSet, maxD) {
-			if d := linguistics.DamerauLevenshtein(tok, sf.form, maxD); d <= maxD && !(d >= 2 && tokFirst != sf.firstR) {
-				conf = 0.78
+		effMaxD := maxD
+		if sf.runeLen < 8 {
+			effMaxD = 1
+		}
+		if !cross && tokRL-sf.runeLen <= effMaxD && sf.runeLen-tokRL <= effMaxD &&
+			!(tokRL <= 5 && tokFirst != sf.firstR) &&
+			!(tokCyr && sf.hasCyr && !closeCyrillicFirst(tokFirst, sf.firstR)) &&
+			withinExtraChars(tokMask, sf.charMask, effMaxD) {
+			if d := linguistics.DamerauLevenshtein(tok, sf.form, effMaxD); d <= effMaxD && !(d >= 2 && tokFirst != sf.firstR) {
 				if d == 1 {
 					conf = 0.86
+				} else if d == 2 && len(tokSkel) >= 4 && len(sf.skel) >= 4 &&
+					(linguistics.DamerauLevenshtein(tokSkel, sf.skel, 1) <= 1 || consonantSkeleton(tok) == consonantSkeleton(sf.form)) {
+					conf = 0.78
 				}
 			}
 		} else if cross && len(tokSkel) >= 5 && len(sf.skel) >= 5 && len(tokSkel)-len(sf.skel) <= 1 && len(sf.skel)-len(tokSkel) <= 1 &&
@@ -585,15 +828,15 @@ func (c *matchCtx) tryTypo(tok string, tokRL int, tokSkel string, tokLat, tokCyr
 		if conf == 0 || conf < bestConf {
 			continue
 		}
-		if !c.canAccept(MatchHit{sf.entry, tok, "typo", conf, true}, sf.form) {
+		if !c.canAccept(MatchHit{entry, tok, "typo", conf, true}, sf.form) {
 			continue
 		}
 		if byTerm == nil {
 			byTerm = make(map[string]typoCand, 2)
 		}
-		tkey := strings.ToLower(sf.entry.Term)
+		tkey := strings.ToLower(entry.Term)
 		if prev, exists := byTerm[tkey]; !exists || conf > prev.conf {
-			byTerm[tkey] = typoCand{sf.entry, sf.form, conf}
+			byTerm[tkey] = typoCand{entry, sf.form, conf}
 		}
 		if conf > bestConf {
 			bestConf = conf
@@ -607,14 +850,72 @@ func (c *matchCtx) tryTypo(tok string, tokRL int, tokSkel string, tokLat, tokCyr
 			winners++
 		}
 	}
+	if winners == 0 {
+		return c.tryDeclinedTypo(tok, tokRL, tokCyr, tokLat)
+	}
 	if winners != 1 {
 		return false
 	}
 	return c.consider(MatchHit{winner.entry, tok, "typo", winner.conf, true}, winner.form)
 }
 
-func (c *matchCtx) tryEmbeddedSubstring(tok string, tokRL int) bool {
+// tryDeclinedTypo repairs one slip in a case form ("шопифаеим" -> "шопифаем"). Forms are declined on
+// demand and only for names that share the token's first letter and nearly all of its letters.
+func (c *matchCtx) tryDeclinedTypo(tok string, tokRL int, tokCyr, tokLat bool) bool {
+	if !tokCyr || tokLat || !slices.Contains(c.m.languages, "ru") {
+		return false
+	}
+	tokMask, tokFirst, _ := runeProfile(tok)
+	var winner singleFormInfo
+	winners := map[string]bool{}
+	for _, sf := range c.m.allSingleForms {
+		entry := c.m.entries[sf.entryIdx]
+		if !sf.hasCyr || sf.hasLat || sf.runeLen < 4 || sf.isCommon || sf.firstR != tokFirst ||
+			tokRL-sf.runeLen > 4 || sf.runeLen-tokRL > 2 || lexicon.EffectiveKind(entry.Kind) == "phrase" ||
+			winners[strings.ToLower(entry.Term)] {
+			continue
+		}
+		if stem := string([]rune(sf.form)[:sf.runeLen-1]); !stemNearlyIn(stem, tokMask) {
+			continue
+		}
+		for _, f := range linguistics.RuNameForms(sf.form) {
+			if frl := utf8.RuneCountInString(f); frl < 5 || frl-tokRL > 1 || tokRL-frl > 1 || linguistics.IsCommonVerbOrWord(f, c.m.languages) {
+				continue
+			}
+			if linguistics.DamerauLevenshtein(tok, f, 1) <= 1 && (sf.runeLen > 4 && len(f) > 10 || sameLetters(tok, f)) && c.canAccept(MatchHit{entry, tok, "typo", 0.82, true}, sf.form) {
+				winner = sf
+				winners[strings.ToLower(entry.Term)] = true
+				break
+			}
+		}
+	}
+	return len(winners) == 1 && c.consider(MatchHit{c.m.entries[winner.entryIdx], tok, "typo", 0.82, true}, winner.form)
+}
+
+// sameLetters reports whether a and b differ only by letter order or a repeated letter, the one slip
+// that is safe to repair in a very short name.
+func sameLetters(a, b string) bool {
+	ma, _, _ := runeProfile(a)
+	mb, _, _ := runeProfile(b)
+	return ma == mb
+}
+
+// stemNearlyIn reports whether at most one distinct letter of stem is absent from the token's letter set.
+func stemNearlyIn(stem string, tokMask uint64) bool {
+	mask, _, _ := runeProfile(stem)
+	return bits.OnesCount64(mask&^tokMask) <= 1
+}
+
+var (
+	ruEmbeddedDerivTails = []string{"но", "ично", "ально", "овато", "ский", "ская", "ское", "ские", "овый", "овая", "овое", "овые"}
+	enEmbeddedDerivTails = []string{"er", "ers", "ed", "ing", "ly", "out", "ut", "in", "up", "off", "able", "ible", "tion", "ment", "ness"}
+)
+
+func (c *matchCtx) tryEmbeddedSubstring(tok string, tokRL int, tokLat, tokCyr bool) bool {
 	if tokRL < 7 || linguistics.IsCommonVerbOrWord(tok, c.m.languages) {
+		return false
+	}
+	if tokCyr && !tokLat && linguistics.IsRussianWord(tok) {
 		return false
 	}
 	type embCand struct {
@@ -624,22 +925,32 @@ func (c *matchCtx) tryEmbeddedSubstring(tok string, tokRL int) bool {
 	}
 	var byTerm map[string]embCand
 	for _, sf := range c.m.allSingleForms {
-		if sf.runeLen < 6 || sf.isCommon {
+		entry := c.m.entries[sf.entryIdx]
+		if sf.runeLen < 6 || sf.isCommon || lexicon.EffectiveKind(entry.Kind) == "phrase" {
 			continue
 		}
 		diff := tokRL - sf.runeLen
 		if diff < 1 || diff > 4 || !strings.Contains(tok, sf.form) {
 			continue
 		}
-		if !c.canAccept(MatchHit{sf.entry, tok, "dictation_glue", 0.76, true}, sf.form) {
+		if sf.hasCyr {
+			if rest, cut := strings.CutPrefix(tok, sf.form); cut && slices.Contains(ruEmbeddedDerivTails, rest) {
+				continue
+			}
+		} else if sf.hasLat {
+			if rest, cut := strings.CutPrefix(tok, sf.form); cut && slices.Contains(enEmbeddedDerivTails, rest) {
+				continue
+			}
+		}
+		if !c.canAccept(MatchHit{entry, tok, "dictation_glue", 0.76, true}, sf.form) {
 			continue
 		}
 		if byTerm == nil {
 			byTerm = make(map[string]embCand, 2)
 		}
-		tkey := strings.ToLower(sf.entry.Term)
+		tkey := strings.ToLower(entry.Term)
 		if prev, exists := byTerm[tkey]; !exists || sf.runeLen > prev.formLen {
-			byTerm[tkey] = embCand{sf.entry, sf.form, sf.runeLen}
+			byTerm[tkey] = embCand{entry, sf.form, sf.runeLen}
 		}
 	}
 	if len(byTerm) != 1 {
@@ -767,9 +1078,20 @@ func (m *Matcher) matchPrompt(text string, maxHits int, explain bool) ([]MatchHi
 			continue
 		}
 		wsSeen[wsTok] = true
+		// A normal word followed/wrapped by ordinary punctuation ("keys.", "code,", "(test):") is not wrong-layout Cyrillic.
+		bare := strings.Trim(wsTok, "()\"'«».,;:!?")
+		if bare != "" && bare != wsTok && !strings.ContainsAny(bare, ",.;:'\"{}[]<>`~") {
+			if m.exactSingle.has(bare) || m.joinedPhrase.has(bare) ||
+				linguistics.IsCommonVerbOrWord(bare, m.languages) || linguistics.IsRussianWord(bare) ||
+				slices.ContainsFunc(linguistics.StemVariants(bare, m.languages), func(st string) bool {
+					return linguistics.IsCommonWord(st, m.languages)
+				}) {
+				continue
+			}
+		}
 		for _, cand := range layoutPunctCandidates(wsTok) {
-			if utf8.RuneCountInString(cand) >= 3 && m.exactSingle[cand] == nil &&
-				m.joinedPhrase[cand] == nil && !linguistics.IsCommonWord(cand, m.languages) && mc.tryLayout(cand, false) {
+			if utf8.RuneCountInString(cand) >= 3 && !m.exactSingle.has(cand) &&
+				!m.joinedPhrase.has(cand) && !linguistics.IsCommonWord(cand, m.languages) && mc.tryLayout(cand, false) {
 				break
 			}
 		}
@@ -777,9 +1099,21 @@ func (m *Matcher) matchPrompt(text string, maxHits int, explain bool) ([]MatchHi
 
 	// 1. Multi-word phrases (exact & inflected) + spoken acronyms + STT split bigrams/trigrams
 	joinedSpace := strings.Join(flatWords, " ")
-	for phrase, entries := range m.exactPhrase {
-		if containsPhraseWithBoundary(joinedSpace, phrase) {
-			mc.tryEntries(entries, phrase, "phrase", 0.99, phrase)
+	if len(m.exactPhrase.keys) > 0 && len(flatWords) >= 2 {
+		seenFirst := make(map[string]bool, len(flatWords))
+		for _, w := range flatWords[:len(flatWords)-1] {
+			if seenFirst[w] {
+				continue
+			}
+			seenFirst[w] = true
+			if !m.phraseFirstWords.has(w) {
+				continue
+			}
+			m.exactPhrase.forEachPrefix(w+" ", func(phrase string, idxs []int32) {
+				if containsPhraseWithBoundary(joinedSpace, phrase) {
+					mc.tryEntries(idxs, phrase, "phrase", 0.99, phrase)
+				}
+			})
 		}
 	}
 	spokenUsed := make([]bool, len(flatWords))
@@ -802,35 +1136,43 @@ func (m *Matcher) matchPrompt(text string, maxHits int, explain bool) ([]MatchHi
 		}
 	}
 	maxSplitLen := max(24, m.maxFormLen+6)
+	seenChunk := make(map[string]bool, len(flatWords)*2)
 	for _, n := range []int{2, 3} {
 		for i := 0; i <= len(flatWords)-n; i++ {
 			chunk := flatWords[i : i+n]
-			// Consecutive identical windows have the same text and context.
-			// Repeating them cannot change a best hit or rejection reason.
-			if i > 0 && slices.Equal(chunk, flatWords[i-1:i+n-1]) {
-				continue
-			}
 			src := strings.Join(chunk, " ")
-			if !slices.ContainsFunc(chunk, func(w string) bool { return !linguistics.IsCommonWord(w, m.languages) }) {
+			// Identical windows share the exact same text and prompt context, so scanning them once suffices.
+			if seenChunk[src] {
 				continue
 			}
-			if len(m.phraseFirstWords) > 0 && anyInSet(wordWithStems(chunk[0], m.languages), m.phraseFirstWords) {
-				for _, sig := range phraseStemSignatures(chunk, m.languages) {
-					mc.tryEntries(m.exactPhrase[sig], src, "phrase", 0.95, sig)
-					mc.tryForms(m.stemmedPhrase[sig], src, "phrase", 0.94)
+			seenChunk[src] = true
+			if !slices.ContainsFunc(chunk, func(w string) bool { return !ruShortFuncWords[w] && !linguistics.IsCommonWord(w, m.languages) }) {
+				continue
+			}
+			if len(m.phraseFirstWords.keys) > 0 && anyInSet(wordWithStems(chunk[0], m.languages), m.phraseFirstWords) {
+				for _, head := range phraseHeads(chunk, m.languages) {
+					mc.tryForms(m.ruNameForms.get(head+" "+chunk[len(chunk)-1]), src, "phrase", 0.94)
 				}
+				for _, sig := range phraseStemSignatures(chunk, m.languages) {
+					mc.tryEntries(m.exactPhrase.get(sig), src, "phrase", 0.95, sig)
+					mc.tryForms(m.stemmedPhrase.get(sig), src, "phrase", 0.94)
+				}
+			}
+			lastWord := chunk[len(chunk)-1]
+			if utf8.RuneCountInString(lastWord) == 1 && strings.ContainsRune("иаоуям", rune([]rune(lastWord)[0])) && utf8.RuneCountInString(chunk[0]) >= 4 {
+				continue
 			}
 			glued := strings.Join(chunk, "")
 			gluedRL := utf8.RuneCountInString(glued)
 			if gluedRL < 4 || gluedRL > maxSplitLen {
 				continue
 			}
-			ok := mc.tryEntries(m.exactSingle[glued], src, "dictation_split", 0.94, glued) ||
-				mc.tryForms(m.joinedPhrase[glued], src, "dictation_split", 0.94)
-			blockStemGlue := ruShortFuncWords[chunk[0]] &&
+			ok := mc.tryEntries(m.exactSingle.get(glued), src, "dictation_split", 0.94, glued) ||
+				mc.tryForms(m.joinedPhrase.get(glued), src, "dictation_split", 0.94)
+			blockStemGlue := (ruShortFuncWords[chunk[0]] &&
 				!slices.ContainsFunc(chunk[1:], func(w string) bool {
 					return utf8.RuneCountInString(w) > 4 && !linguistics.IsCommonVerbOrWord(w, m.languages)
-				})
+				})) || ruShortFuncWords[lastWord]
 			if !ok && !blockStemGlue {
 				for _, st := range linguistics.StemVariants(glued, m.languages) {
 					if utf8.RuneCountInString(st) >= 4 && !linguistics.IsCommonWord(st, m.languages) {
@@ -853,10 +1195,14 @@ func (m *Matcher) matchPrompt(text string, maxHits int, explain bool) ([]MatchHi
 		if tokRL < 2 {
 			continue
 		}
-		if mc.tryEntries(m.exactSingle[tok], tok, "exact", 0.98, tok) || mc.tryForms(m.joinedPhrase[tok], tok, "exact", 0.96) {
+		if mc.tryEntries(m.exactSingle.get(tok), tok, "exact", 0.98, tok) || mc.tryForms(m.joinedPhrase.get(tok), tok, "exact", 0.96) {
 			continue
 		}
-		if linguistics.IsCommonWord(tok, m.languages) || (tokRL <= m.maxFormLen+6 && mc.tryLayout(tok, true)) {
+		// Declined forms of a known name win over chance likeness to an everyday verb ("лететом" vs "лет" + "ет").
+		if mc.tryForms(m.ruNameForms.get(tok), tok, "stem", 0.92) {
+			continue
+		}
+		if linguistics.IsCommonVerbOrWord(tok, m.languages) || (tokRL <= m.maxFormLen+6 && mc.tryLayout(tok, true)) {
 			continue
 		}
 		tokLat, tokCyr := linguistics.HasLatin(tok), linguistics.HasCyrillic(tok)
@@ -865,20 +1211,20 @@ func (m *Matcher) matchPrompt(text string, maxHits int, explain bool) ([]MatchHi
 				continue
 			}
 		}
-		stemOK := tokRL >= 4 && mc.tryForms(m.stemIndex[tok], tok, "stem", 0.92)
-		if !stemOK && tokCyr && !tokLat && len(m.shortRuStemIndex) > 0 && !linguistics.IsCommonVerbOrWord(tok, m.languages) {
+		stemOK := tokRL >= 4 && mc.tryForms(m.stemIndex.get(tok), tok, "stem", 0.92)
+		if !stemOK && tokCyr && !tokLat && len(m.shortRuStemIndex.keys) > 0 && !linguistics.IsCommonVerbOrWord(tok, m.languages) {
 			if stem3, ok := linguistics.RuSplitShortNounInflection(tok); ok {
-				stemOK = mc.tryForms(m.shortRuStemIndex[stem3], tok, "stem", 0.92)
+				stemOK = mc.tryForms(m.shortRuStemIndex.get(stem3), tok, "stem", 0.92)
 			}
 		}
 		if mc.tryStems(tok, tok, "stem", 0.92, 0.92, 4, true, !stemOK, tokLat, tokCyr) || stemOK {
 			continue
 		}
-		if tokCyr && !tokLat && tokRL >= 5 && slices.Contains(m.languages, "ru") {
+		if tokCyr && !tokLat && tokRL >= 5 && slices.Contains(m.languages, "ru") && !linguistics.IsRussianWord(tok) {
 			aspOK := false
 			for _, st := range linguistics.RuAspectVerbStems(tok) {
 				if !linguistics.IsCommonWord(st, m.languages) {
-					aspOK = mc.tryEntries(m.exactSingle[st], tok, "stem", 0.91, st) || aspOK
+					aspOK = mc.tryEntries(m.exactSingle.get(st), tok, "stem", 0.91, st) || aspOK
 				}
 			}
 			if aspOK {
@@ -900,7 +1246,7 @@ func (m *Matcher) matchPrompt(text string, maxHits int, explain bool) ([]MatchHi
 			continue
 		}
 		if proseTokens[tok] && tokRL >= 7 {
-			mc.tryEmbeddedSubstring(tok, tokRL)
+			mc.tryEmbeddedSubstring(tok, tokRL, tokLat, tokCyr)
 		}
 	}
 
@@ -909,7 +1255,11 @@ func (m *Matcher) matchPrompt(text string, maxHits int, explain bool) ([]MatchHi
 		ranked = append(ranked, h)
 	}
 	slices.SortFunc(ranked, func(a, b MatchHit) int {
-		return cmp.Or(cmp.Compare(b.Confidence, a.Confidence), cmp.Compare(strings.ToLower(a.Entry.Term), strings.ToLower(b.Entry.Term)))
+		return cmp.Or(
+			cmp.Compare(entryPriorityTier(a.Entry), entryPriorityTier(b.Entry)),
+			cmp.Compare(b.Confidence, a.Confidence),
+			cmp.Compare(strings.ToLower(a.Entry.Term), strings.ToLower(b.Entry.Term)),
+		)
 	})
 	ranked = ranked[:min(len(ranked), maxHits)]
 	if !explain {
@@ -957,8 +1307,19 @@ func layoutPunctCandidates(wsTok string) []string {
 	return []string{c1}
 }
 
+func entryPriorityTier(e lexicon.TermEntry) int {
+	k := lexicon.EffectiveKind(e.Kind)
+	if k == "phrase" {
+		return 2
+	}
+	if e.Ref != "" || k == "ref" {
+		return 0
+	}
+	return 1
+}
+
 func (m *Matcher) formIsAmbiguous(f string) bool {
-	return f == "" || m.ambiguousForms[f] || utf8.RuneCountInString(f) <= 4
+	return f == "" || m.ambiguousForms.has(f) || utf8.RuneCountInString(f) <= 4
 }
 
 // FormatHintsWithEmitted formats compact advisory hints respecting maxChars (in runes).
@@ -1000,7 +1361,7 @@ func FormatHints(hits []MatchHit, maxChars int) string {
 }
 
 // HasExactSingle exposes exact single-token membership (useful for regression tests).
-func (m *Matcher) HasExactSingle(key string) bool { return len(m.exactSingle[key]) > 0 }
+func (m *Matcher) HasExactSingle(key string) bool { return m.exactSingle.has(key) }
 
 // StripURLsAndPaths removes URLs, file paths, and common source-file names from text (used by audit).
 func StripURLsAndPaths(text string) string {
